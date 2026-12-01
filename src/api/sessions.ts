@@ -180,11 +180,14 @@ export async function fetchMessages(
   before?: number | null,
   limit = 50,
   after?: number | null,
+  withStatus = false,
 ): Promise<MessagesPage> {
   if (before != null && after != null) throw new Error('fetchMessages takes before or after, not both.');
   const q = new URLSearchParams({ limit: String(limit) });
   if (before != null) q.set('before', String(before));
   if (after != null) q.set('after', String(after));
+  // One request per check (bridge ticket 36): the page carries the status.
+  if (withStatus) q.set('with_status', 'true');
   return apiGet<MessagesPage>(`/sessions/${sessionId}/messages?${q}`);
 }
 

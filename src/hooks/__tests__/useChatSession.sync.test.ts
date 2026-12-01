@@ -90,13 +90,13 @@ describe('catch-up with after (bridge ticket 35)', () => {
   it('asks only for the turns after the newest one on screen', async () => {
     const hook = await open(page(range(59, 10)));
     await refreshWith(hook, page([], 59));
-    expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 59);
+    expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 59, true);
   });
 
   it('asks for the latest page when the chat has no turns yet', async () => {
     const hook = await open(page([]));
     await refreshWith(hook, page([]));
-    expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, null);
+    expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, null, true);
   });
 
   it('nothing newer: the list stays the very same', async () => {
@@ -173,7 +173,7 @@ describe('catch-up with after (bridge ticket 35)', () => {
       await act(async () => {
         jest.advanceTimersByTime(3000);
       });
-      await waitFor(() => expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 5));
+      await waitFor(() => expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 5, true));
       expect(result.current.turns).toBe(before);
       await unmount();
     } finally {
@@ -252,6 +252,34 @@ describe('the chat kept on the phone', () => {
   });
 });
 
+describe('one request per check (bridge ticket 36)', () => {
+  it('uses the status that comes with the page and asks for nothing else', async () => {
+    const hook = await open({ ...page(range(3, 0)), status: idleStatus });
+    resumeStatusMock.mockClear();
+    fetchMessagesMock.mockClear();
+    await refreshWith(hook, { ...page([], 3), status: idleStatus });
+    expect(fetchMessagesMock).toHaveBeenCalledTimes(1);
+    expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 3, true);
+    expect(resumeStatusMock).not.toHaveBeenCalled();
+  });
+
+  it('a running status in the page keeps the chat busy', async () => {
+    const running: ResumeStatus = { ...idleStatus, running: true, started_at: 1 };
+    const hook = await open(page(range(3, 0)));
+    await refreshWith(hook, { ...page([], 3), status: running });
+    expect(hook.result.current.syncing).toBe(true);
+    expect(attachMock).toHaveBeenCalled();
+  });
+
+  it('asks for the status separately when an older bridge leaves it out', async () => {
+    const hook = await open(page(range(3, 0)));
+    resumeStatusMock.mockClear();
+    await refreshWith(hook, page([], 3));
+    expect(resumeStatusMock).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.syncing).toBe(false);
+  });
+});
+
 describe('batched streaming', () => {
   it('shows chunks about 10 times a second and done flushes the rest at once', async () => {
     const hook = await open(page(range(1, 0)));
@@ -272,15 +300,14 @@ describe('batched streaming', () => {
     expect(hook.result.current.streamText).toBe('The '); // the rest waits for the batch
 
     // done: the catch-up waits on the Mac, but every word is already shown
-    const status = deferred<ResumeStatus>();
-    resumeStatusMock.mockReturnValue(status.promise);
+    const next = deferred<MessagesPage>();
+    fetchMessagesMock.mockReturnValue(next.promise);
     await act(async () => {
       void handlers.onDone();
     });
     expect(hook.result.current.streamText).toBe('The whole reply');
 
-    fetchMessagesMock.mockResolvedValue(page(range(3, 0), 1));
-    await act(async () => status.resolve(idleStatus));
+    await act(async () => next.resolve({ ...page(range(3, 0), 1), status: idleStatus }));
     await waitFor(() => expect(hook.result.current.sending).toBe(false));
     expect(hook.result.current.streamText).toBe('');
     expect(hook.result.current.turns[0].index).toBe(3);

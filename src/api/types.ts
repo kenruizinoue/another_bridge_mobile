@@ -1,5 +1,6 @@
 // Wire types for the another_bridge session API. Mirror the bridge's
 // dataclasses (services/session_index.py) exactly.
+import type { ResumeStatus } from './sessions';
 
 // Another live Claude Code copy of a session on the Mac, usually a
 // terminal tab. `active` = it is working now (mid-turn, or its agents are
@@ -50,4 +51,8 @@ export type MessagesPage = {
   // Echo of the `after` query (bridge ticket 35): the page then holds only
   // turns newer than it. Missing on older bridges, which ignore `after`.
   after?: number;
+  // The resume status, when asked for with `with_status` (bridge ticket
+  // 36). The bridge reads it before the page, so "not running" always
+  // comes with the final reply. Missing on older bridges.
+  status?: ResumeStatus;
 };

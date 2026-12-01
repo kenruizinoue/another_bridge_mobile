@@ -348,11 +348,12 @@ export default function useChatSession(sessionId: string) {
       }
       let status: ResumeStatus;
       try {
-        status = await resumeStatus(sessionId);
-        // Only the turns after the newest on screen (bridge ticket 35); an
-        // older bridge ignores `after` and sends the latest page, which
-        // merges by index the same way.
-        const page = await fetchMessages(sessionId, null, PAGE_SIZE, newestIndex(listRef.current.turns));
+        // One request: only the turns after the newest on screen (bridge
+        // ticket 35) plus the status, read first on the Mac (ticket 36).
+        // An older bridge leaves the status out; it is then asked for
+        // separately. Pages merge by index either way.
+        const page = await fetchMessages(sessionId, null, PAGE_SIZE, newestIndex(listRef.current.turns), true);
+        status = page.status ?? (await resumeStatus(sessionId));
         if (!mounted.current) return;
         applyPage(page);
         applyStatus(status);

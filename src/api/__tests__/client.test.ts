@@ -130,6 +130,7 @@ describe('apiGet / apiPost', () => {
     const client = loadClient({ key: 'k1' });
     (globalThis as any).fetch = jest.fn().mockRejectedValue(new TypeError('Network request failed'));
     await expect(client.apiGet('/x')).rejects.toThrow(/Can't reach the bridge/);
+    await expect(client.apiGet('/x')).rejects.toThrow(/Is Tailscale on\?/);
   });
 });
 

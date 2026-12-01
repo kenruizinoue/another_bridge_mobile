@@ -2,15 +2,13 @@
 
 ## Next up (order agreed with Ken, 2026-11-08)
 
-1. Ticket 33: the bridge over Tailscale (with bridge ticket 31). Starts
-   when Ken has Tailscale on the Mac and the iPhone.
-2. Keys out of the app: ticket 3 (Connect screen, key in the Keychain) and
+1. Keys out of the app: ticket 3 (Connect screen, key in the Keychain) and
    ticket 4 (OpenAI through the bridge, bridge ticket 14). Checked
    2026-11-07: the built app holds both the phone key and the OpenAI key
    as plain text.
-3. Ticket 28: Face ID lock.
-4. The rest of the security, UI and code health tickets.
-5. Later: a private web chat served by the bridge could replace this app
+2. Ticket 28: Face ID lock.
+3. The rest of the security, UI and code health tickets.
+4. Later: a private web chat served by the bridge could replace this app
    (bridge `docs/ANOTHERTASK_LINK_IDEA.txt`, phase D).
 
 The sections below started as the v1.4.0 security, UI and quality pass
@@ -132,8 +130,9 @@ the bundle. After this pass:
 | 30 | Delete a session, long-press actions | Done (2026-11-05) |
 | 31 | What runs on the Mac | Done (2026-11-05) |
 | 32 | Stop a session wherever it runs | Done (2026-11-05) |
-| 33 | Bridge over Tailscale | Todo |
+| 33 | Bridge over Tailscale | Done (2026-11-30) |
 | 34 | Fast long chats: memoized rows, merge by index, local cache | Done (2026-11-30) |
+| 35 | Light file lists and one request per check | Done (2026-11-30) |
 
 ## Phase 1: no secrets, safe by default
 
@@ -884,7 +883,9 @@ Acceptance criteria:
 
 ### Ticket 33 - Bridge over Tailscale
 
-Status: Todo (created 2026-11-07).
+Status: Done (2026-11-30), in 1.14.0. Ken installed Tailscale on the Mac
+and the iPhone on 2026-11-30 and chose Tailscale only, no ngrok fallback:
+with NordVPN on, the app shows it can't reach the bridge.
 
 Objective:
 
@@ -895,12 +896,17 @@ Work:
 
 - `EXPO_PUBLIC_BRIDGE_URL` in `.env.local` becomes
   `https://<mac>.<tailnet>.ts.net`.
-- The Connect help and the offline message say Tailscale must be on.
+- The "can't reach the bridge" message says to check that Tailscale is
+  on and no other VPN is (`UNREACHABLE_HINT` in `src/api/client.ts`).
+  There is no Connect screen yet (ticket 3).
 
 Acceptance criteria:
 
 - Works on cellular with Tailscale on, shows offline with it off.
 - Installed with a new minor version.
+
+Installed as 1.14.0 on 2026-11-30. Phone turns reached the bridge over
+Tailscale on home Wi-Fi with ngrok off; cellular not tried yet.
 
 ## Phase 7: speed
 
@@ -962,6 +968,41 @@ Edge cases:
 Acceptance criteria:
 
 - 431 tests pass and `tsc` is clean. Version 1.13.0.
+
+
+### Ticket 35 - Light file lists and one request per check
+
+Status: Done (2026-11-30), in 1.14.0. Bridge side: another_bridge ticket 36.
+
+Objective:
+
+- Each 44-point thumbnail in the Files view downloaded the whole image
+  (typical 175 KB, up to 6 MB) on every visit, and a catch-up check made
+  two requests (status, then messages), each 0.4 to 0.6 s through ngrok.
+
+Work:
+
+- `thumbSource` (`src/api/files.ts`) points rows and folder covers at
+  `/files/thumb`, with the file's mtime as `v` (a folder cover uses
+  `preview_modified`) and `cache: 'force-cache'`, so iOS keeps the
+  thumbnail until the file changes. Without a known mtime (a path opened
+  from a chat) there is no `v` and no forced cache.
+- The image viewer shows the thumbnail at once and the full image over it;
+  the thumbnail goes when the full image has loaded.
+- The catch-up check asks `fetchMessages(..., after, withStatus)` and uses
+  the `status` in the page; an older bridge leaves it out and the status
+  is asked for separately.
+
+Tests: `src/api/__tests__/files.test.ts` (URLs, versions, cache only with
+a version, plain video source), `FileViewer` (thumbnail first, then the
+full image; no cache without a version), `FilesScreen` (folder cover is a
+versioned thumbnail), `useChatSession.sync` (one request with the status,
+a running status keeps the chat busy, the older-bridge fallback), and
+`sessions` (`with_status=true`).
+
+Acceptance criteria:
+
+- 442 tests pass and the typecheck is clean.
 
 ## Optional, not scheduled
 

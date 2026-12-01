@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { fileSource, formatSize, type FileEntry, type FileKind } from '../api/files';
+import { formatSize, thumbSource, type FileEntry, type FileKind } from '../api/files';
 import { relativeTime } from '../lib/time';
 import { colors, font, mono, space } from '../theme';
 
@@ -16,8 +16,9 @@ const ICONS: Record<FileKind, IoniconName> = {
   other: 'document-outline',
 };
 
-// One entry in a folder. Images and folders with a cover show a thumbnail
-// fetched through the bridge; everything else shows its type icon.
+// One entry in a folder. Images and folders with a cover show a small
+// thumbnail made by the bridge (ticket 36), kept on the phone until the
+// file changes; everything else shows its type icon.
 export default function FileRow({
   root,
   entry,
@@ -28,6 +29,7 @@ export default function FileRow({
   onPress: (entry: FileEntry) => void;
 }) {
   const thumb = entry.kind === 'image' ? entry.path : entry.preview ?? null;
+  const version = entry.kind === 'image' ? entry.modified : entry.preview_modified;
   const meta = [entry.kind === 'dir' ? 'folder' : formatSize(entry.size), relativeTime(entry.modified)]
     .filter(Boolean)
     .join(' · ');
@@ -41,7 +43,7 @@ export default function FileRow({
     >
       <View style={styles.thumbBox}>
         {thumb ? (
-          <Image source={fileSource(root, thumb)} style={styles.thumb} resizeMode="cover" />
+          <Image testID={`file-thumb-${entry.path}`} source={thumbSource(root, thumb, version)} style={styles.thumb} resizeMode="cover" />
         ) : (
           <Ionicons name={ICONS[entry.kind]} size={22} color={entry.kind === 'dir' ? colors.accent : colors.tool} />
         )}

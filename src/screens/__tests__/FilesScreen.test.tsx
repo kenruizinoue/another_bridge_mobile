@@ -20,7 +20,7 @@ const gateway = (): FilesGateway => ({
   fetchRoots: jest.fn(async () => [{ name: 'outputs', label: 'agent_outputs' }]),
   listFolder: jest.fn(async (_root: string, path = '') =>
     path === ''
-      ? { root: 'outputs', path: '', truncated: false, entries: [{ name: 'gpt_reel', path: 'gpt_reel', kind: 'dir' as const, size: null, modified: 1000, preview: 'gpt_reel/gpt_cover.png' }] }
+      ? { root: 'outputs', path: '', truncated: false, entries: [{ name: 'gpt_reel', path: 'gpt_reel', kind: 'dir' as const, size: null, modified: 1000, preview: 'gpt_reel/gpt_cover.png', preview_modified: 900 }] }
       : { root: 'outputs', path, truncated: false, entries: [{ name: 'gpt.mp4', path: 'gpt_reel/gpt.mp4', kind: 'video' as const, size: 5000, modified: 1000 }] },
   ),
   locatePath: jest.fn(),
@@ -37,6 +37,13 @@ it('lists the shared folder, opens a reel and plays it', async () => {
   await fireEvent.press(screen.getByTestId('file-row-gpt_reel/gpt.mp4'));
   expect(await screen.findByTestId('file-video')).toBeOnTheScreen();
   expect(screen.getByTestId('file-save')).toBeOnTheScreen();
+});
+
+it('a folder cover is a small thumbnail keyed to the cover itself (bridge ticket 36)', async () => {
+  await render(<FilesScreen onClose={jest.fn()} gateway={gateway()} />);
+  const thumb = await screen.findByTestId('file-thumb-gpt_reel');
+  expect(thumb.props.source.uri).toMatch(/\/files\/thumb\?root=outputs&path=gpt_reel%2Fgpt_cover\.png&v=900$/);
+  expect(thumb.props.source.cache).toBe('force-cache');
 });
 
 it('back walks up and finally closes; the X closes at once', async () => {

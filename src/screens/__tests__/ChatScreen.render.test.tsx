@@ -109,7 +109,7 @@ it('a quiet catch-up redraws nothing, and new turns draw only themselves', async
 
   fetchMessagesMock.mockResolvedValue(page([], 3));
   await fireEvent.press(screen.getByTestId('chat-refresh'));
-  await waitFor(() => expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 3));
+  await waitFor(() => expect(fetchMessagesMock).toHaveBeenLastCalledWith('sid', null, 50, 3, true));
   expect(renders).toEqual({ 'second reply': 1, 'first reply': 1 });
 
   fetchMessagesMock.mockResolvedValue(page([turn(5, 'assistant', 'third reply'), turn(4, 'user', 'third question')], 3));

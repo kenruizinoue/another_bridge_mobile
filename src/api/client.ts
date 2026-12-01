@@ -4,6 +4,11 @@
 // apiGet / apiPost rather than calling fetch directly.
 
 export const BRIDGE_URL = process.env.EXPO_PUBLIC_BRIDGE_URL ?? 'http://localhost:8000';
+
+// Shown when no request gets through (1.14.0). The bridge answers only on
+// the tailnet (bridge ticket 31), and iOS runs one VPN at a time, so
+// another VPN being on is the usual cause.
+export const UNREACHABLE_HINT = 'Is Tailscale on? It stops while another VPN is on.';
 const CODER_KEY = process.env.EXPO_PUBLIC_CODER_KEY ?? '';
 
 function ensureConfigured(): void {
@@ -44,13 +49,14 @@ async function send<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         'X-Coder-Key': CODER_KEY,
         // Skip ngrok's free-tier browser-warning interstitial so API
-        // calls get JSON, not HTML. Harmless on LAN / Tailscale / direct.
+        // calls get JSON, not HTML. Kept for an ngrok fallback; harmless
+        // on Tailscale.
         'ngrok-skip-browser-warning': 'true',
         ...(init?.headers ?? {}),
       },
     });
   } catch {
-    throw new Error(`Can't reach the bridge at ${BRIDGE_URL}. Is uvicorn running?`);
+    throw new Error(`Can't reach the bridge at ${BRIDGE_URL}. ${UNREACHABLE_HINT}`);
   }
   if (!res.ok) throw await toError(res);
   return (await res.json()) as T;
@@ -180,7 +186,7 @@ export function streamSSE(
     pump();
     end();
   };
-  xhr.onerror = () => end(accepted ? undefined : `Can't reach the bridge at ${BRIDGE_URL}. Is it running?`);
+  xhr.onerror = () => end(accepted ? undefined : `Can't reach the bridge at ${BRIDGE_URL}. ${UNREACHABLE_HINT}`);
   xhr.send(body === undefined ? null : JSON.stringify(body));
   armIdle();
 

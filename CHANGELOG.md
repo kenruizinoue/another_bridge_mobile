@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.14.0] - 2026-11-30
+
+### Changed
+
+- The app reaches the Mac over Tailscale instead of a public ngrok URL
+  (bridge ticket 31). Tailscale must be on in the phone; iOS runs one VPN
+  at a time, so the "can't reach the bridge" message now says to check
+  Tailscale and turn another VPN off.
+- Light file lists: folder and image thumbnails are small copies the
+  bridge makes (about 15 KB instead of the whole image, up to 6 MB), and
+  the phone keeps them until the file changes. 40 covers went from 24 MB
+  to 0.6 MB. An image opens on its thumbnail at once and sharpens when
+  the full file arrives. Bridge ticket 36.
+- A catch-up check during a live turn is one request instead of two: the
+  turn status comes with the new messages. Bridge ticket 36.
+
 ## [1.13.0] - 2026-11-30
 
 ### Added

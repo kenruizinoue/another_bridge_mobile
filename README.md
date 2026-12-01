@@ -51,7 +51,7 @@ That's it. The session list should show your Claude Code conversations; tap one 
 ## Security notes
 
 - `EXPO_PUBLIC_*` vars are inlined into the JS bundle at build time. Anyone with the built app binary can extract the key, so treat it as low-secret: fine for a personal tool on your own phone, not for distribution.
-- Off your home network, point `EXPO_PUBLIC_BRIDGE_URL` at an encrypted transport (Tailscale or an ngrok HTTPS tunnel), never plain HTTP over the open internet. The key travels in a header on every request.
+- Point `EXPO_PUBLIC_BRIDGE_URL` at the Mac's Tailscale address (`https://<mac>.<tailnet>.ts.net`, served by `tailscale serve`; bridge ticket 31), never plain HTTP over the open internet. Tailscale must be on in the phone, and iOS runs one VPN at a time. The key travels in a header on every request.
 - Read the bridge's [threat model](https://github.com/kenruizinoue/another_bridge/blob/main/docs/SECURITY.md) before exposing it beyond localhost.
 
 ## Architecture

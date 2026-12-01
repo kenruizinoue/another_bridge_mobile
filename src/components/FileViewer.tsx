@@ -7,6 +7,8 @@ import {
   fetchText,
   fileSource,
   formatSize,
+  imageSource,
+  thumbSource,
   MAX_PDF_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
   type FileEntry,
@@ -59,13 +61,7 @@ export default function FileViewer({
         {entry.kind === 'video' ? (
           <VideoPane root={root} entry={entry} />
         ) : entry.kind === 'image' ? (
-          <Image
-            testID="file-image"
-            source={fileSource(root, entry.path)}
-            style={styles.image}
-            resizeMode="contain"
-            accessibilityLabel={entry.name}
-          />
+          <ImagePane root={root} entry={entry} />
         ) : isText ? (
           <TextPane root={root} entry={entry} loadText={loadText} onText={setText} />
         ) : entry.kind === 'pdf' ? (
@@ -116,6 +112,35 @@ export default function FileViewer({
           onPress={() => run('share', () => fileActions.shareFile(root, entry))}
         />
       </View>
+    </View>
+  );
+}
+
+// The full image over its small thumbnail (bridge ticket 36): the
+// thumbnail is usually already on the phone from the folder list, so
+// something shows at once and sharpens when the full file arrives. Both
+// are kept on the phone until the file changes.
+function ImagePane({ root, entry }: { root: string; entry: FileEntry }) {
+  const [loaded, setLoaded] = useState(false);
+  const version = entry.modified || null;
+  return (
+    <View style={styles.image}>
+      {loaded ? null : (
+        <Image
+          testID="file-image-thumb"
+          source={thumbSource(root, entry.path, version)}
+          style={StyleSheet.absoluteFill}
+          resizeMode="contain"
+        />
+      )}
+      <Image
+        testID="file-image"
+        source={imageSource(root, entry.path, version)}
+        style={StyleSheet.absoluteFill}
+        resizeMode="contain"
+        accessibilityLabel={entry.name}
+        onLoad={() => setLoaded(true)}
+      />
     </View>
   );
 }

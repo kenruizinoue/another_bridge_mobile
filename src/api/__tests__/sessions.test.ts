@@ -164,6 +164,14 @@ describe('endpoint wrappers', () => {
     expect(apiGetMock).not.toHaveBeenCalled();
   });
 
+  it('fetchMessages asks for the status in the same request (bridge ticket 36)', async () => {
+    apiGetMock.mockResolvedValue({ messages: [], total: 0, has_more: false, next_before: null });
+    await fetchMessages('sid', null, 50, 7, true);
+    expect(apiGetMock).toHaveBeenLastCalledWith('/sessions/sid/messages?limit=50&after=7&with_status=true');
+    await fetchMessages('sid', null, 50, 7);
+    expect(apiGetMock).toHaveBeenLastCalledWith('/sessions/sid/messages?limit=50&after=7');
+  });
+
   it('resumeStatus hits the status endpoint', async () => {
     apiGetMock.mockResolvedValue({});
     await resumeStatus('sid');

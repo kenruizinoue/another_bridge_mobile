@@ -109,3 +109,21 @@ it('other files still offer Share only', async () => {
   expect(screen.getByText('data.zip')).toBeOnTheScreen();
   expect(screen.getByText(/Open it with Share/)).toBeOnTheScreen();
 });
+
+it('shows the small thumbnail at once, then the full image over it (bridge ticket 36)', async () => {
+  await render(<FileViewer root="outputs" entry={file('cover.png', 'image')} fileActions={fakeActions()} />);
+  const thumb = screen.getByTestId('file-image-thumb');
+  const full = screen.getByTestId('file-image');
+  expect(thumb.props.source.uri).toContain('/files/thumb?root=outputs&path=posts%2Fcover.png&v=1000');
+  expect(full.props.source.uri).toContain('/files/raw?root=outputs&path=posts%2Fcover.png&v=1000');
+  expect(full.props.source.cache).toBe('force-cache');
+  await fireEvent(full, 'load');
+  expect(screen.queryByTestId('file-image-thumb')).toBeNull();
+});
+
+it('an image opened from a chat path, with no known version, is not kept', async () => {
+  await render(<FileViewer root="outputs" entry={{ ...file('cover.png', 'image'), modified: 0 }} fileActions={fakeActions()} />);
+  const full = screen.getByTestId('file-image');
+  expect(full.props.source.uri).not.toContain('v=');
+  expect(full.props.source.cache).toBeUndefined();
+});
