@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { deleteSession } from '../api/sessions';
 import type { SessionCard } from '../api/types';
+import { removeCachedChat } from '../lib/localCache';
 import { DELETE_WORD, isDeleteConfirmed } from '../lib/macSessions';
 
 // Deleting a session is a critical action, so it takes two checks: a
@@ -23,6 +24,7 @@ export default function useDeleteSession(onDeleted: (sessionId: string) => void)
     setDeleting(card.session_id);
     try {
       await deleteSession(card.session_id);
+      void removeCachedChat(card.session_id); // its chat kept on the phone goes too
       if (mounted.current) onDeletedRef.current(card.session_id);
     } catch (e) {
       Alert.alert("Couldn't delete it", e instanceof Error ? e.message : String(e));

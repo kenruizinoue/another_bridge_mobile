@@ -1,20 +1,22 @@
+import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { splitPaths } from '../lib/filePaths';
-import { parseMarkdown, type Block, type InlineToken } from '../lib/markdown';
+import { parseMarkdownCached, type Block, type InlineToken } from '../lib/markdown';
 import { colors, font, mono, space } from '../theme';
 
 // Renders the markdown AST as terminal-flavoured RN. Everything stays
 // monospace; markdown only adds emphasis, headings, code and list markers
 // so it reads like `glow` in a terminal rather than a glossy chat app.
 // With `onPathPress`, file paths in the text become tappable links.
-export default function Markdown({
+// Memoized (1.13.0): the same text is parsed once and drawn once.
+function Markdown({
   content,
   onPathPress,
 }: {
   content: string;
   onPathPress?: (path: string) => void;
 }) {
-  const blocks = parseMarkdown(content);
+  const blocks = useMemo(() => parseMarkdownCached(content), [content]);
   return (
     <View>
       {blocks.map((b, i) => (
@@ -115,6 +117,8 @@ function Linked({ value, onPathPress }: { value: string; onPathPress: PathPress 
     </>
   );
 }
+
+export default memo(Markdown);
 
 function headingSize(level: number) {
   if (level <= 1) return { fontSize: font.h1 };

@@ -29,6 +29,18 @@ import {
   type SteerState,
 } from '../api/sessions';
 import type { MessagesPage, TerminalInfo, ToolRef, Turn } from '../api/types';
+import { loadCachedChat, peekCachedChat, saveCachedChat } from '../lib/localCache';
+import { createTextThrottle } from '../lib/streamThrottle';
+import {
+  appendOlder,
+  EMPTY_LIST,
+  mergeLatest,
+  newestIndex,
+  OPTIMISTIC_INDEX,
+  PAGE_SIZE,
+  withoutOptimistic,
+  type TurnList,
+} from '../lib/turnList';
 
 // Polling backoff, used only when live attach can't run (a bridge without
 // /resume/attach, a queued turn that hasn't started) and to retry a failed
@@ -69,11 +81,24 @@ export function mergeSteers(
 // ("now") or the queue ("after this turn").
 export type SendMode = 'now' | 'after';
 
+// A status poll brings fresh arrays and objects even when nothing changed;
+// keep the ones on screen then, so a quiet poll redraws nothing (1.13.0).
+const keepIfSame =
+  <T,>(next: T) =>
+  (prev: T): T =>
+    JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+const emptied = <T,>(list: T[]): T[] => (list.length ? [] : list);
+
 export default function useChatSession(sessionId: string) {
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [nextBefore, setNextBefore] = useState<number | null>(null);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(true);
+  // The turns with their paging, as one value (1.13.0). It opens with the
+  // chat kept on the phone, when there is one, and the Mac refreshes it in
+  // the background; the full-screen spinner shows only without it.
+  // `restoring` = still reading the phone's copy (a few ms; the screen
+  // stays blank instead of flashing the spinner).
+  const [cachedAtOpen] = useState(() => peekCachedChat(sessionId));
+  const [list, setList] = useState<TurnList>(cachedAtOpen ?? EMPTY_LIST);
+  const [loading, setLoading] = useState(!cachedAtOpen);
+  const [restoring, setRestoring] = useState(!cachedAtOpen);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +106,10 @@ export default function useChatSession(sessionId: string) {
   const [sendError, setSendError] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
   const [streamTools, setStreamTools] = useState<ToolRef[]>([]);
+  // Streamed text reaches the screen about 10 times a second, not once
+  // per chunk (1.13.0). Flushed on done, a drop and Stop; cancelled when a
+  // stream is replaced or the view clears.
+  const [streamBuffer] = useState(() => createTextThrottle((text) => setStreamText((t) => t + text)));
   const [syncing, setSyncing] = useState(false);
   // Watching a running turn through /resume/attach (after leaving the
   // chat, a dropped stream or a relaunch): the reply streams in as if the
@@ -127,61 +156,84 @@ export default function useChatSession(sessionId: string) {
   const attachCancel = useRef<(() => void) | null>(null);
   const attachToken = useRef(0);
   const attachSupported = useRef(true);
-  const loadedOlder = useRef(false);
   const loadingOlder = useRef(false);
+  // Mirrors `list`, so a fetch that changes nothing skips setState.
+  const listRef = useRef(list);
   const catchUpRef = useRef<(fromPoll?: boolean) => Promise<void>>(async () => {});
+
+  // Every change to the turns goes through here. Returns whether the
+  // list changed; when it didn't, nothing is set and nothing redraws.
+  const updateList = useCallback((change: (l: TurnList) => TurnList): boolean => {
+    const next = change(listRef.current);
+    if (next === listRef.current) return false;
+    listRef.current = next;
+    setList(next);
+    return true;
+  }, []);
 
   // Mirror the bridge's in-flight state for this session.
   const applyStatus = useCallback((s: ResumeStatus) => {
-    setQueued(s.queued);
-    setQueueItems(s.queue_items ?? s.queued.map((p, i) => ({ id: `legacy-${i}`, preview: p, text: p })));
+    setQueued(keepIfSame(s.queued));
+    setQueueItems(keepIfSame(s.queue_items ?? s.queued.map((p, i) => ({ id: `legacy-${i}`, preview: p, text: p }))));
     setHeld(s.held ?? null);
-    setHeldBy(titlesOf(s));
-    setTerminal(s.terminal ?? null);
+    setHeldBy(keepIfSame(titlesOf(s)));
+    setTerminal(keepIfSame(s.terminal ?? null));
     setCanInject(!!s.can_inject);
     setPaused(!!s.paused);
-    setSteers((local) => mergeSteers(local, s.steers, s.running, hiddenSteers.current));
+    setSteers((local) => keepIfSame(mergeSteers(local, s.steers, s.running, hiddenSteers.current))(local));
   }, []);
 
   const markSteer = useCallback((id: string, state: SteerState) => {
     setSteers((list) => list.map((st) => (st.id === id ? { ...st, state } : st)));
   }, []);
 
-  // Show the latest page, keeping any older pages already loaded with
-  // loadOlder so a catch-up never yanks the reader back to the bottom page.
-  const applyPage = useCallback((page: MessagesPage) => {
-    setTurns((prev) => {
-      const oldestNew = page.messages.reduce((m, t) => Math.min(m, t.index), Infinity);
-      const older = prev.filter((t) => t.index >= 0 && t.index < oldestNew);
-      return older.length ? [...page.messages, ...older] : page.messages;
-    });
-    if (!loadedOlder.current) {
-      setNextBefore(page.next_before);
-      setHasMore(page.has_more);
-    }
-  }, []);
+  // Merge a fetched latest page by index (lib/turnList): turns on screen
+  // keep their objects, older pages loaded with loadOlder stay, so a
+  // catch-up never yanks the reader back to the bottom page. A change is
+  // kept on the phone for the next open.
+  const applyPage = useCallback(
+    (page: MessagesPage) => {
+      if (updateList((l) => mergeLatest(l, page))) void saveCachedChat(sessionId, listRef.current);
+    },
+    [sessionId, updateList],
+  );
 
-  // Initial load: the full-screen spinner, and load errors are surfaced.
+  // Initial load. The phone's copy shows first, if there is one; the
+  // latest page from the Mac then merges in. Without a copy, the
+  // full-screen spinner shows and load errors are surfaced; with one, a
+  // failed load keeps it on screen and the error shows in the status bar
+  // until a refresh reaches the Mac.
   const applyLatest = useCallback(async () => {
-    setLoading(true);
     setError(null);
+    // The fetch starts now; its failure is handled after the cache read.
+    const latest = (async () => fetchMessages(sessionId))();
+    latest.catch(() => {});
+    const cached = await loadCachedChat(sessionId);
+    if (!mounted.current) return;
+    if (cached) {
+      // Only into an empty view: a send made in the meantime keeps its row.
+      updateList((l) => (newestIndex(l.turns) === null ? { ...cached, turns: [...l.turns, ...cached.turns] } : l));
+      setLoading(false);
+    }
+    setRestoring(false);
     try {
-      const page = await fetchMessages(sessionId);
+      const page = await latest;
       if (!mounted.current) return;
-      loadedOlder.current = false;
-      setTurns(page.messages);
-      setNextBefore(page.next_before);
-      setHasMore(page.has_more);
+      applyPage(page);
     } catch (e) {
-      if (mounted.current) setError(e instanceof Error ? e.message : String(e));
+      if (!mounted.current) return;
+      const message = e instanceof Error ? e.message : String(e);
+      if (cached) setSendError(message);
+      else setError(message);
     } finally {
       if (mounted.current) setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, applyPage, updateList]);
 
   const loadOlder = useCallback(async () => {
     // The ref guard stops a second scroll event from appending the same
     // page before the loading state lands.
+    const { hasMore, nextBefore } = listRef.current;
     if (!hasMore || loadingOlder.current || nextBefore == null) return;
     loadingOlder.current = true;
     setLoadingMore(true);
@@ -191,17 +243,14 @@ export default function useChatSession(sessionId: string) {
       // Older page is also newest-first; append after current turns so
       // the whole array stays globally newest-first (inverted list shows
       // index 0 at the bottom).
-      loadedOlder.current = true;
-      setTurns((prev) => [...prev, ...page.messages]);
-      setNextBefore(page.next_before);
-      setHasMore(page.has_more);
+      updateList((l) => appendOlder(l, page));
     } catch {
       // A failed older-page fetch shouldn't wipe what's on screen.
     } finally {
       loadingOlder.current = false;
       if (mounted.current) setLoadingMore(false);
     }
-  }, [hasMore, nextBefore, sessionId]);
+  }, [sessionId, updateList]);
 
   const stopPolling = useCallback(() => {
     if (pollTimer.current) {
@@ -228,18 +277,20 @@ export default function useChatSession(sessionId: string) {
   // Drop the live send stream (the turn keeps running on the Mac).
   const detachSend = useCallback(() => {
     if (!sendCancel.current) return;
+    streamBuffer.flush();
     sendToken.current += 1;
     sendCancel.current();
     sendCancel.current = null;
     setSending(false);
-  }, []);
+  }, [streamBuffer]);
 
   const clearLiveView = useCallback(() => {
+    streamBuffer.cancel();
     setSending(false);
     setLive(false);
     setStreamText('');
-    setStreamTools([]);
-  }, []);
+    setStreamTools(emptied);
+  }, [streamBuffer]);
 
   // Watch the running turn live. Call right after a transcript fetch: the
   // bridge replays only the message being written now, since finished
@@ -250,15 +301,17 @@ export default function useChatSession(sessionId: string) {
     const mine = () => mounted.current && token === attachToken.current;
     setSending(false);
     setLive(true);
+    streamBuffer.cancel();
     setStreamText('');
-    setStreamTools([]);
+    setStreamTools(emptied);
     attachCancel.current = attachResumeStream(sessionId, {
-      onText: (chunk) => mine() && setStreamText((t) => t + chunk),
+      onText: (chunk) => mine() && streamBuffer.push(chunk),
       onTool: (tool) => mine() && setStreamTools((ts) => [...ts, tool]),
       onSteer: (id, state) => mine() && markSteer(id, state),
       onDone: () => {
         if (!mine()) return;
         attachCancel.current = null;
+        streamBuffer.flush();
         // Keep the streamed reply on screen until catch-up swaps in the
         // transcript (or attaches to the next queued turn).
         void catchUpRef.current();
@@ -266,11 +319,12 @@ export default function useChatSession(sessionId: string) {
       onDropped: (status) => {
         if (!mine()) return;
         attachCancel.current = null;
+        streamBuffer.flush();
         if (status === 404) attachSupported.current = false; // older bridge
         schedule(); // the next pass re-attaches if the turn still runs
       },
     });
-  }, [sessionId, schedule, stopAttach, markSteer]);
+  }, [sessionId, schedule, stopAttach, markSteer, streamBuffer]);
 
   // Catch-up: the Mac's transcript is the source of truth. Each pass reads
   // the "is a resume still running?" signal + the latest turns. While a
@@ -295,7 +349,10 @@ export default function useChatSession(sessionId: string) {
       let status: ResumeStatus;
       try {
         status = await resumeStatus(sessionId);
-        const page = await fetchMessages(sessionId);
+        // Only the turns after the newest on screen (bridge ticket 35); an
+        // older bridge ignores `after` and sends the latest page, which
+        // merges by index the same way.
+        const page = await fetchMessages(sessionId, null, PAGE_SIZE, newestIndex(listRef.current.turns));
         if (!mounted.current) return;
         applyPage(page);
         applyStatus(status);
@@ -329,9 +386,9 @@ export default function useChatSession(sessionId: string) {
         stopAttach();
         clearLiveView();
         setSyncing(false);
-        setQueued([]);
-        setQueueItems([]);
-        setSteers([]);
+        setQueued(emptied);
+        setQueueItems(emptied);
+        setSteers(emptied);
         // A terminal tab is working on this session: keep pulling the
         // transcript so its replies show up here too.
         if (status.terminal?.active) schedule();
@@ -377,6 +434,7 @@ export default function useChatSession(sessionId: string) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      streamBuffer.cancel();
       stopPolling();
       stopAttach();
       steerTimers.current.forEach(clearTimeout);
@@ -385,7 +443,7 @@ export default function useChatSession(sessionId: string) {
       sendCancel.current?.();
       sendCancel.current = null;
     };
-  }, [stopPolling, stopAttach]);
+  }, [stopPolling, stopAttach, streamBuffer]);
 
   // The top-bar button. During a turn it restarts catch-up (a fresh
   // transcript plus a fresh attach); otherwise it pulls the latest turns
@@ -466,12 +524,13 @@ export default function useChatSession(sessionId: string) {
       stopAttach();
       setSending(true);
       setLive(false);
+      streamBuffer.cancel();
       setStreamText('');
-      setStreamTools([]);
+      setStreamTools(emptied);
       inFlight.current = true;
 
       const optimistic: Turn = {
-        index: -1,
+        index: OPTIMISTIC_INDEX,
         uuid: 'optimistic',
         role: 'user',
         text: preview,
@@ -479,7 +538,7 @@ export default function useChatSession(sessionId: string) {
         tools: [],
         timestamp: null,
       };
-      setTurns((prev) => [optimistic, ...prev]); // newest-first: index 0 = bottom
+      updateList((l) => ({ ...l, turns: [optimistic, ...l.turns] })); // newest-first: index 0 = bottom
 
       sendToken.current += 1;
       const token = sendToken.current;
@@ -490,11 +549,12 @@ export default function useChatSession(sessionId: string) {
 
       const rollback = () => {
         inFlight.current = false;
-        setTurns((prev) => prev.filter((t) => t.index !== -1));
+        updateList(withoutOptimistic);
         restore();
         setSending(false);
+        streamBuffer.cancel();
         setStreamText('');
-        setStreamTools([]);
+        setStreamTools(emptied);
       };
 
       sendVoice.current = voice;
@@ -502,7 +562,7 @@ export default function useChatSession(sessionId: string) {
         sessionId,
         message,
         {
-          onText: (chunk) => mine() && setStreamText((t) => t + chunk),
+          onText: (chunk) => mine() && streamBuffer.push(chunk),
           onTool: (tool) => mine() && setStreamTools((ts) => [...ts, tool]),
           onSpeech: (s) => mine() && setSpeech(s),
           onSteer: (id, state) => mine() && markSteer(id, state),
@@ -511,7 +571,7 @@ export default function useChatSession(sessionId: string) {
             // The bridge queued it instead (a terminal tab started working,
             // or the turn cap): it isn't in the transcript yet, so show it
             // in the queue, not as a sent turn. `done` follows.
-            setTurns((prev) => prev.filter((t) => t.index !== -1));
+            updateList(withoutOptimistic);
             setQueued((q) => [...q, preview]);
             setHeld(reason);
             setSending(false);
@@ -527,6 +587,7 @@ export default function useChatSession(sessionId: string) {
           onDone: async () => {
             if (!mine()) return;
             release();
+            streamBuffer.flush(); // the whole reply, before the transcript swaps in
             // The `done` event fired: this streamed turn finished. Catch-up
             // swaps in the canonical turns and, if a queued message is
             // still draining, attaches to it.
@@ -535,6 +596,7 @@ export default function useChatSession(sessionId: string) {
           onInterrupted: () => {
             if (!mine()) return;
             release();
+            streamBuffer.flush();
             // Connection dropped before `done`, but the turn IS running on
             // the Mac. Don't roll back and don't error: catch-up re-syncs
             // and attaches to the rest of the turn.
@@ -546,7 +608,7 @@ export default function useChatSession(sessionId: string) {
         voice,
       );
     },
-    [sending, syncing, live, queued.length, terminal, canInject, sessionId, catchUp, stopAttach],
+    [sending, syncing, live, queued.length, terminal, canInject, sessionId, catchUp, stopAttach, streamBuffer, updateList],
   );
 
   // "Send anyway": run the queued messages now instead of waiting for the
@@ -585,13 +647,12 @@ export default function useChatSession(sessionId: string) {
   // until runQueue, so they can be fixed first.
   // A phone turn is interrupted directly; a session working in a Mac tab
   // gets Esc in that tab (1.12.0).
-  const stop = useCallback(
-    () =>
-      act<unknown>(() =>
-        sending || live || canInject || !terminal?.active ? stopTurn(sessionId) : stopSession(sessionId),
-      ),
-    [act, sessionId, sending, live, canInject, terminal],
-  );
+  const stop = useCallback(() => {
+    streamBuffer.flush(); // show every word that came in before Stop
+    return act<unknown>(() =>
+      sending || live || canInject || !terminal?.active ? stopTurn(sessionId) : stopSession(sessionId),
+    );
+  }, [act, sessionId, sending, live, canInject, terminal, streamBuffer]);
   const resumeQueue = useCallback(() => act(() => apiRunQueue(sessionId)), [act, sessionId]);
 
   const noteSent = useCallback((item: QueueItem | undefined, status: string) => {
@@ -697,9 +758,10 @@ export default function useChatSession(sessionId: string) {
 
   return {
     // conversation
-    turns,
-    hasMore,
+    turns: list.turns,
+    hasMore: list.hasMore,
     loading,
+    restoring,
     loadingMore,
     refreshing,
     error,

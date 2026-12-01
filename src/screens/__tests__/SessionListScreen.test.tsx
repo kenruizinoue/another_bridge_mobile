@@ -3,6 +3,13 @@ import { ActionSheetIOS, Alert, AppState } from 'react-native';
 import SessionListScreen from '../SessionListScreen';
 import { deleteSession, fetchSessions, openOnMac } from '../../api/sessions';
 import type { SessionCard } from '../../api/types';
+import {
+  clearMemoryCache,
+  loadCachedChat,
+  loadCachedSessions,
+  saveCachedChat,
+  saveCachedSessions,
+} from '../../lib/localCache';
 
 jest.mock('../../api/sessions', () => ({ fetchSessions: jest.fn(), openOnMac: jest.fn(), deleteSession: jest.fn() }));
 jest.mock('react-native-safe-area-context', () =>
@@ -215,6 +222,63 @@ it('does not delete when the typed word is wrong', async () => {
   expect(deleteMock).not.toHaveBeenCalled();
   expect(alert).toHaveBeenCalledWith('Not deleted', expect.stringContaining('DELETE'));
   expect(screen.getByText('Fix the composer')).toBeOnTheScreen();
+  sheet.mockRestore();
+  alert.mockRestore();
+  prompt.mockRestore();
+});
+
+// ── The list kept on the phone (1.13.0) ───────────────────────────────
+
+it('shows the kept list at once, without the spinner, and refreshes it from the Mac', async () => {
+  await saveCachedSessions([card('a', 'Kept from last time')]);
+  clearMemoryCache(); // a fresh launch: only storage has it
+  let answer!: (list: SessionCard[]) => void;
+  fetchSessionsMock.mockReturnValue(new Promise((res) => (answer = res)));
+  await render(<SessionListScreen onOpen={jest.fn()} />);
+
+  expect(screen.queryByText('Loading sessions…')).toBeNull();
+  expect(await screen.findByText('Kept from last time')).toBeOnTheScreen();
+
+  await act(async () => answer([card('a', 'Kept from last time'), card('b', 'New on the Mac')]));
+  expect(await screen.findByText('New on the Mac')).toBeOnTheScreen();
+  expect((await loadCachedSessions())!.map((c) => c.session_id)).toEqual(['a', 'b']);
+});
+
+it('the spinner shows only when no list is kept', async () => {
+  fetchSessionsMock.mockReturnValue(new Promise(() => {}));
+  await render(<SessionListScreen onOpen={jest.fn()} />);
+  expect(await screen.findByText('Loading sessions…')).toBeOnTheScreen();
+});
+
+it('a failed refresh keeps the kept list and says it is the last one', async () => {
+  await saveCachedSessions([card('a', 'Kept from last time')]);
+  fetchSessionsMock.mockRejectedValue(new Error('Can’t reach the bridge at http://x.'));
+  await render(<SessionListScreen onOpen={jest.fn()} />);
+
+  expect(await screen.findByTestId('session-stale')).toBeOnTheScreen();
+  expect(screen.getByText('Kept from last time')).toBeOnTheScreen();
+  expect(screen.queryByText('Couldn’t load')).toBeNull();
+
+  // pulling down retries; success clears the note
+  fetchSessionsMock.mockResolvedValue([card('a', 'Kept from last time')]);
+  const refreshControl = screen.getByTestId('session-list').props.refreshControl;
+  await waitFor(async () => refreshControl.props.onRefresh());
+  await waitFor(() => expect(screen.queryByTestId('session-stale')).toBeNull());
+});
+
+it('deleting a session drops its kept chat and its card from the kept list', async () => {
+  await saveCachedChat('a', {
+    turns: [{ index: 0, uuid: 'u0', role: 'user', text: 'hi', tool_calls: 0, tools: [], timestamp: null }],
+    nextBefore: null,
+    hasMore: false,
+  });
+  const { deleteMock, sheet, alert, prompt } = await longPressDelete('DELETE');
+  await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('a'));
+  await waitFor(() => expect(screen.queryByText('Fix the composer')).toBeNull());
+
+  clearMemoryCache();
+  expect(await loadCachedChat('a')).toBeNull();
+  expect((await loadCachedSessions())!.map((c) => c.session_id)).toEqual(['b']);
   sheet.mockRestore();
   alert.mockRestore();
   prompt.mockRestore();

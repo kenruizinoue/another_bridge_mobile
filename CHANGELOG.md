@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2026-11-30
+
+### Added
+
+- The phone keeps the last view of each chat (its newest 50 turns, for
+  the 20 most recently opened chats) and of the session list. Opening the
+  app or a chat shows it at once and the Mac refreshes it in the
+  background; the loading spinner only shows when nothing is kept. A
+  chat that can't reach the Mac keeps showing its kept turns with the
+  error in the status bar, and a session list that can't refresh keeps
+  the last list with a note. Deleting a session also drops what the phone kept of it.
+
+### Changed
+
+- Faster long chats. Rows draw once: a streamed chunk redraws only the
+  live reply, and a catch-up keeps every turn already on screen instead
+  of replacing all of them, so a quiet poll redraws nothing. Replies are
+  formatted once per text.
+- The live reply updates about 10 times a second instead of once per
+  chunk, and shows every word at once when the turn ends, drops or is
+  stopped.
+- Catch-up asks the Mac only for the turns after the newest one on
+  screen. More than a page of new turns starts the list over from the
+  newest page. Older bridges still work: the app merges their full page
+  the same way.
+- Needs another_bridge ticket 35 for the smaller catch-up (`after` on
+  `/sessions/{id}/messages`); everything else works with older bridges.
+
 ## [1.12.1] - 2026-11-07
 
 ### Changed

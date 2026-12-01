@@ -102,7 +102,10 @@ it('streams a live send: optimistic turn, chunks, done → canonical refresh', a
     handlers.onText('work');
     handlers.onText('ing');
   });
-  expect(result.current.streamText).toBe('working');
+  // 1.13.0: the first chunk shows at once, the next one with the next
+  // batch (about 100 ms later)
+  expect(result.current.streamText).toBe('work');
+  await waitFor(() => expect(result.current.streamText).toBe('working'));
 
   // done → catch-up refetches the canonical transcript
   fetchMessagesMock.mockResolvedValue(
@@ -260,7 +263,7 @@ it('reopening a chat mid-turn attaches and streams the rest live', async () => {
     lastAttach().onText('going');
     lastAttach().onTool({ name: 'Bash', label: 'Bash: run tests', stat: null });
   });
-  expect(result.current.streamText).toBe('still going');
+  await waitFor(() => expect(result.current.streamText).toBe('still going')); // batched (1.13.0)
   expect(result.current.streamTools).toHaveLength(1);
 
   // the turn and the queue finish on the Mac

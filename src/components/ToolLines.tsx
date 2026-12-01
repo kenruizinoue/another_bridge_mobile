@@ -1,9 +1,11 @@
+import { memo } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import type { ToolRef } from '../api/types';
 import { colors, font, mono } from '../theme';
 
-// The per-tool detail lines: "⚙ Update(config.py)  +14 -2".
-export default function ToolLines({ tools }: { tools: ToolRef[] }) {
+// The per-tool detail lines: "⚙ Update(config.py)  +14 -2". Memoized: the
+// same list draws once.
+function ToolLines({ tools }: { tools: ToolRef[] }) {
   return (
     <>
       {tools.map((t, i) => (
@@ -15,6 +17,8 @@ export default function ToolLines({ tools }: { tools: ToolRef[] }) {
     </>
   );
 }
+
+export default memo(ToolLines);
 
 const styles = StyleSheet.create({
   line: { color: colors.tool, fontSize: font.small, fontFamily: mono, lineHeight: 18 },

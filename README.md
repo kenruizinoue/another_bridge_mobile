@@ -13,13 +13,15 @@ Built for one person and one Mac. No accounts, no backend of its own. The only s
 The app is a thin client over the bridge's session API (all requests authenticated with the `X-Coder-Key` header):
 
 - `GET /sessions` lists session cards (title, project, message count)
-- `GET /sessions/{id}/messages` pages through a transcript, newest first
+- `GET /sessions/{id}/messages` pages through a transcript, newest first; catch-up passes `after` to get only the newer turns (needs a bridge with ticket 35; older bridges send the latest page)
 - `POST /sessions/{id}/resume/stream` continues a session, streaming the reply as SSE
 - `POST /sessions/{id}/resume/queue` queues a message server-side while a turn is already running
 - `GET /sessions/{id}/resume/status` tells a reconnecting client whether a turn is still running
 - `GET /sessions/{id}/resume/attach` streams the rest of a running turn to a client that came back (needs a bridge with ticket 20)
 
 The Mac's transcript is the source of truth. If the stream drops (phone locked, network change, app killed, chat left), the app never re-sends: it re-syncs from the transcript and attaches to the rest of the turn, so the reply keeps streaming. With an older bridge it polls the status endpoint until the reply lands.
+
+The phone keeps the last view of each chat (newest 50 turns, 20 most recently opened chats) and of the session list in AsyncStorage, so opening shows it at once while the Mac refreshes it in the background. Fetched turns merge by index, so rows already on screen never redraw.
 
 ## Setup
 
@@ -63,6 +65,7 @@ src/
     types.ts                wire types, mirror the bridge's dataclasses
   hooks/
     useChatSession.ts       conversation state machine: paging, streaming, queue, catch-up
+    useSessionList.ts       the session list: kept list first, then the Mac's
     useAttachments.ts       image picking + downscale/JPEG-compress to base64
   screens/
     SessionListScreen.tsx   the card list
@@ -71,6 +74,9 @@ src/
                             TurnRow, Markdown, ToolLines, SessionCard, GlassIconButton
   lib/
     markdown.ts             dependency-free markdown subset parser (pure, testable)
+    turnList.ts             merge fetched turns by index, paging (pure)
+    streamThrottle.ts       batches streamed text to about 10 updates a second
+    localCache.ts           chats and session list kept on the phone
     time.ts                 relative timestamps
   theme.ts                  design tokens (terminal palette, mono font, spacing)
 ```

@@ -90,6 +90,11 @@ the bundle. After this pass:
   held send, and `POST /sessions/{id}/resume/queue/release` for Send
   anyway. Older bridges leave the fields out, and the app treats that as no
   terminal and no hold.
+- Catch-up (bridge ticket 35): `GET /sessions/{id}/messages?after=N`
+  returns only the turns with `index > N`, newest-first, capped at
+  `limit` (the newest kept), and echoes `after`. `before` and `after`
+  together are a 422. Older bridges ignore `after` and send the latest
+  page without the echo; the app merges that page by index instead.
 
 ## Status
 
@@ -128,6 +133,7 @@ the bundle. After this pass:
 | 31 | What runs on the Mac | Done (2026-11-05) |
 | 32 | Stop a session wherever it runs | Done (2026-11-05) |
 | 33 | Bridge over Tailscale | Todo |
+| 34 | Fast long chats: memoized rows, merge by index, local cache | Done (2026-11-30) |
 
 ## Phase 1: no secrets, safe by default
 
@@ -540,6 +546,9 @@ TDD work:
 - Failing tests: rows and markdown are memoized so a new chunk re-renders only
   the streaming turn (render counter in the test); parsed markdown is cached
   per message.
+- Done in ticket 34 (1.13.0): memoized rows and markdown, the render
+  counter test, batched streaming. What is left here is the check on the
+  phone with the largest session.
 
 Edge cases:
 
@@ -892,6 +901,67 @@ Acceptance criteria:
 
 - Works on cellular with Tailscale on, shows offline with it off.
 - Installed with a new minor version.
+
+## Phase 7: speed
+
+### Ticket 34 - Fast long chats: memoized rows, merge by index, local cache
+
+Status: Done (2026-11-30). Bridge side: another_bridge ticket 35.
+
+Objective:
+
+- The app stays quick as chats grow (Ken, 2026-11-30: it feels slow).
+  Measured causes: rows were not memoized and every streamed chunk redrew
+  every loaded row; every catch-up poll replaced all ~50 turn objects even
+  when nothing changed; opening the app or a chat always waited on the Mac
+  behind a spinner.
+
+Work:
+
+- Rows: `TurnRow`, `Markdown`, `ToolLines` and `StreamingTurn` are
+  memoized, and markdown is parsed once per text (a bounded cache). The
+  chat list's props stay the same between renders, and the live reply
+  reaches its header row through a context, so a chunk redraws only that
+  row.
+- Merge by index (`lib/turnList.ts`): a fetch keeps the Turn objects
+  already on screen, adds new ones, and returns the same list when
+  nothing changed, so the hook skips setState. Older pages from loadOlder
+  stay and the paging cursor stays right.
+- Catch-up sends `after` = the newest index on screen. Empty: no change.
+  Contiguous: merged. A hole (more than a page arrived): the page replaces
+  the list and paging resets. No `after` echo (older bridge): the full
+  page merges by index.
+- Streamed text is batched to about 10 updates a second
+  (`lib/streamThrottle.ts`) and flushed at once on done, a drop and Stop.
+- Local cache (`lib/localCache.ts`, AsyncStorage): per chat the newest 50
+  turns plus paging, for the 20 most recently opened chats, and the last
+  session list. Opening shows it at once and refreshes in the background;
+  the spinner only shows without it. Corrupt or old-format entries are
+  ignored and removed. Deleting a session removes its kept chat. Session
+  list state moved into `hooks/useSessionList.ts`.
+
+TDD work:
+
+- Merge by index: identity kept, no-op when unchanged, contiguous add,
+  gap replace, older-bridge page, optimistic row, overlapping older page.
+- Cache: store, read back from storage, eviction at 20, corrupt and
+  old-format entries ignored, delete, storage failures.
+- Stream throttle: batching, flush, cancel; in the hook, done shows the
+  whole reply before the transcript swaps in.
+- Catch-up sends `after`; a quiet poll leaves the list untouched; a
+  screen-level render counter shows that chunks and quiet polls redraw no
+  row.
+
+Edge cases:
+
+- A send made while the kept chat is still being read keeps its row.
+- A late (stale) page never drops newer turns already on screen.
+- The chat kept on the phone is only overwritten when a fetch changed
+  the list, so a quiet poll writes nothing.
+
+Acceptance criteria:
+
+- 431 tests pass and `tsc` is clean. Version 1.13.0.
 
 ## Optional, not scheduled
 

@@ -1,10 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   ActionSheetIOS,
   ActivityIndicator,
   Alert,
-  AppState,
   Platform,
   FlatList,
   Pressable,
@@ -16,13 +15,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
-import { fetchSessions } from '../api/sessions';
 import type { SessionCard as Card } from '../api/types';
 import GlassIconButton from '../components/GlassIconButton';
 import SessionCard from '../components/SessionCard';
 import SettingsSheet from '../components/SettingsSheet';
 import useDeleteSession from '../hooks/useDeleteSession';
 import useOpenOnMac from '../hooks/useOpenOnMac';
+import useSessionList from '../hooks/useSessionList';
 import { colors, font, mono, space } from '../theme';
 
 // The card list. Tapping a card calls onOpen(card). The + button starts a
@@ -59,9 +58,9 @@ export default function SessionListScreen({
       ]);
     }
   };
-  const removal = useDeleteSession((sessionId) =>
-    setSessions((list) => list.filter((c) => c.session_id !== sessionId)),
-  );
+  const list = useSessionList();
+  const { sessions, loading, refreshing, error } = list;
+  const removal = useDeleteSession(list.remove);
   // Long-press a card: its actions. Delete asks twice (useDeleteSession).
   const onCardLongPress = (card: Card) => {
     const choose = (i: number) => {
@@ -91,43 +90,13 @@ export default function SessionListScreen({
     setPickForMac(false);
     void mac.open(card.session_id, card.title);
   };
-  const [sessions, setSessions] = useState<Card[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-
-  // The error stays up until a load succeeds, so a retry from the error
-  // screen never flashes an empty "No conversations" list.
-  const load = useCallback(async (isRefresh = false) => {
-    isRefresh ? setRefreshing(true) : setLoading(true);
-    try {
-      setSessions(await fetchSessions());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      isRefresh ? setRefreshing(false) : setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  // Coming back to the app while the error shows (the bridge or tunnel was
-  // down) retries by itself, so a fixed Mac needs no tap.
-  const errorRef = useRef(error);
-  errorRef.current = error;
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && errorRef.current) void load(true);
-    });
-    return () => sub.remove();
-  }, [load]);
+  // A list on screen stays up when a refresh fails (1.13.0); the error
+  // screen is only for when there is nothing to show.
+  const showError = !!error && sessions.length === 0;
 
   const refreshControl = (
-    <RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={colors.accent} />
+    <RefreshControl refreshing={refreshing} onRefresh={() => void list.refresh()} tintColor={colors.accent} />
   );
 
   return (
@@ -171,7 +140,7 @@ export default function SessionListScreen({
         <Text style={styles.headerTitle} numberOfLines={1}>
           Conversations
         </Text>
-        {!loading && !error ? <Text style={styles.headerCount}>{sessions.length}</Text> : null}
+        {!loading && !showError ? <Text style={styles.headerCount}>{sessions.length}</Text> : null}
       </View>
 
       {pickForMac ? (
@@ -203,12 +172,25 @@ export default function SessionListScreen({
 
       <SettingsSheet visible={showSettings} onClose={() => setShowSettings(false)} />
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={styles.dim}>Loading sessions…</Text>
+      {!loading && error && !showError ? (
+        <View style={styles.pickBanner} testID="session-stale">
+          <Ionicons name="cloud-offline-outline" size={16} color={colors.accent} />
+          <Text style={styles.pickText}>Couldn’t refresh, so this is the last list. Pull down to retry.</Text>
         </View>
-      ) : error ? (
+      ) : null}
+
+      {loading ? (
+        // Blank while the phone's copy is read (a few ms), so a kept list
+        // never flashes the spinner; the spinner only waits on the Mac.
+        <View style={styles.center}>
+          {list.restoring ? null : (
+            <>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={styles.dim}>Loading sessions…</Text>
+            </>
+          )}
+        </View>
+      ) : showError ? (
         // A ScrollView, not a plain View, so the pull to retry has something
         // to pull (1.5.1 and earlier showed the hint on a view that couldn't).
         <ScrollView
@@ -223,7 +205,7 @@ export default function SessionListScreen({
             <Pressable
               testID="sessions-retry"
               accessibilityRole="button"
-              onPress={() => load(true)}
+              onPress={() => void list.refresh()}
               disabled={refreshing}
               style={styles.retry}
             >

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Turn } from '../api/types';
 import { colors, font, mono, space } from '../theme';
@@ -6,8 +7,11 @@ import ToolLines from './ToolLines';
 
 // One conversation turn. Claude's replies are markdown (rendered); the
 // user's turns are shown literally (what they typed, verbatim). Tool
-// steps render as detail lines instead of a bare count.
-export default function TurnRow({
+// steps render as detail lines instead of a bare count. Memoized
+// (1.13.0): a turn never changes once written and the chat keeps its
+// object across fetches, so a row draws once, not on every streamed
+// chunk or poll.
+function TurnRow({
   turn,
   onPathPress,
 }: {
@@ -49,6 +53,8 @@ export default function TurnRow({
     </View>
   );
 }
+
+export default memo(TurnRow);
 
 const styles = StyleSheet.create({
   turn: { marginBottom: space.lg + 2 },

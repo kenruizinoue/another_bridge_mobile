@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -9,17 +9,20 @@ import {
   StyleSheet,
   Text,
   View,
+  type ListRenderItem,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutgoingFile, OutgoingImage } from '../api/sessions';
-import type { SessionCard } from '../api/types';
+import type { SessionCard, Turn } from '../api/types';
 import ChatStatusBar from '../components/ChatStatusBar';
 import Composer from '../components/Composer';
 import ConversationPill from '../components/ConversationPill';
 import GlassIconButton from '../components/GlassIconButton';
 import QueueTray from '../components/QueueTray';
-import StreamingTurn from '../components/StreamingTurn';
+import { LiveReplyContext, LiveReplyHeader, type LiveReply } from '../components/StreamingTurn';
 import TurnRow from '../components/TurnRow';
 import useAttachments, { MAX_FILES, MAX_IMAGES } from '../hooks/useAttachments';
 import useChatSession, { type SendMode } from '../hooks/useChatSession';
@@ -31,6 +34,14 @@ import { loadDraft, saveDraft } from '../lib/drafts';
 import { createReplyWatcher } from '../lib/voice/replyWatcher';
 import { VOICE_MODE_SUFFIX } from '../lib/voice/speechReply';
 import { colors, font, mono, space } from '../theme';
+
+// The list's props stay the same object between renders (1.13.0), so the
+// FlatList skips the redraw while text streams in. The live reply reaches
+// its header row through LiveReplyContext instead.
+const keyOfTurn = (t: Turn) => String(t.index);
+// Anchor the first visible row so a growing stream below never drags the
+// reader; within 80px of the bottom it auto-follows.
+const KEEP_POSITION = { minIndexForVisible: 0, autoscrollToTopThreshold: 80 };
 
 // Terminal-style conversation view: full width, no bubbles, monospace,
 // max reading space. Newest at the bottom (inverted); scrolling up loads
@@ -184,9 +195,31 @@ export default function ChatScreen({
 
   // Inverted list → contentOffset.y 0 is the visual bottom. Tracked so the
   // "new reply" pill only shows while reading older turns during a stream.
-  const listRef = useRef<FlatList>(null);
+  const listRef = useRef<FlatList<Turn>>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const showJumpPill = awayFromBottom && (chat.sending || chat.live);
+  const onListScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => setAwayFromBottom(e.nativeEvent.contentOffset.y > 80),
+    [],
+  );
+  const renderTurn = useCallback<ListRenderItem<Turn>>(
+    ({ item }) => <TurnRow turn={item} onPathPress={onOpenFiles} />,
+    [onOpenFiles],
+  );
+  const liveReply = useMemo<LiveReply>(
+    () => ({ active: chat.sending || chat.live, text: chat.streamText, tools: chat.streamTools }),
+    [chat.sending, chat.live, chat.streamText, chat.streamTools],
+  );
+  const hasTurns = chat.turns.length > 0;
+  const listFooter = useMemo(
+    () =>
+      chat.loadingMore ? (
+        <ActivityIndicator color={colors.accent} style={styles.olderSpinner} />
+      ) : !chat.hasMore && hasTurns ? (
+        <Text style={styles.topMarker}>— start of conversation —</Text>
+      ) : null,
+    [chat.loadingMore, chat.hasMore, hasTurns],
+  );
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -230,9 +263,15 @@ export default function ChatScreen({
       </View>
 
       {chat.loading ? (
+        // Blank while the phone's copy is read (a few ms), so a cached chat
+        // never flashes the spinner; the spinner only waits on the Mac.
         <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={styles.dim}>Loading conversation…</Text>
+          {chat.restoring ? null : (
+            <>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={styles.dim}>Loading conversation…</Text>
+            </>
+          )}
         </View>
       ) : chat.error ? (
         <View style={styles.center}>
@@ -241,40 +280,29 @@ export default function ChatScreen({
         </View>
       ) : (
         <View style={styles.listWrap}>
-          <FlatList
-            ref={listRef}
-            testID="chat-list"
-            data={chat.turns}
-            inverted
-            keyExtractor={(t) => String(t.index)}
-            renderItem={({ item }) => <TurnRow turn={item} onPathPress={onOpenFiles} />}
-            contentContainerStyle={styles.listContent}
-            // Anchor the first visible row so a growing stream below never
-            // drags the reader; within 80px of the bottom it auto-follows.
-            maintainVisibleContentPosition={{
-              minIndexForVisible: 0,
-              autoscrollToTopThreshold: 80,
-            }}
-            onScroll={(e) => setAwayFromBottom(e.nativeEvent.contentOffset.y > 80)}
-            scrollEventThrottle={100}
-            // Inverted list → the header renders at the visual BOTTOM, below
-            // the just-sent user turn, which is exactly where the live reply
-            // should stream in.
-            ListHeaderComponent={
-              chat.sending || chat.live ? (
-                <StreamingTurn text={chat.streamText} tools={chat.streamTools} />
-              ) : null
-            }
-            onEndReached={chat.loadOlder}
-            onEndReachedThreshold={0.4}
-            ListFooterComponent={
-              chat.loadingMore ? (
-                <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} />
-              ) : !chat.hasMore && chat.turns.length ? (
-                <Text style={styles.topMarker}>— start of conversation —</Text>
-              ) : null
-            }
-          />
+          <LiveReplyContext.Provider value={liveReply}>
+            <FlatList
+              ref={listRef}
+              testID="chat-list"
+              data={chat.turns}
+              inverted
+              keyExtractor={keyOfTurn}
+              renderItem={renderTurn}
+              contentContainerStyle={styles.listContent}
+              maintainVisibleContentPosition={KEEP_POSITION}
+              onScroll={onListScroll}
+              scrollEventThrottle={100}
+              // Inverted list → the header renders at the visual BOTTOM,
+              // below the just-sent user turn, which is exactly where the
+              // live reply should stream in. Set only while a reply streams,
+              // as before 1.13.0, so the list changes when a stream starts
+              // or ends, never per chunk.
+              ListHeaderComponent={liveReply.active ? LiveReplyHeader : null}
+              onEndReached={chat.loadOlder}
+              onEndReachedThreshold={0.4}
+              ListFooterComponent={listFooter}
+            />
+          </LiveReplyContext.Provider>
           {showJumpPill ? (
             <Pressable
               testID="jump-to-latest"
@@ -402,6 +430,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(13,19,26,0.92)',
   },
   jumpPillText: { color: colors.accent, fontSize: font.tiny, fontFamily: mono },
+  olderSpinner: { marginVertical: 16 },
   topMarker: { color: '#4a5666', fontSize: font.tiny, fontFamily: mono, textAlign: 'center', marginVertical: space.lg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: space.sm },
   dim: { color: colors.textDim, fontSize: font.meta },

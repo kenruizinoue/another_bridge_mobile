@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Modal } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -20,7 +20,9 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [showProcesses, setShowProcesses] = useState(false);
   const [files, setFiles] = useState<{ path: string | null } | null>(null);
-  const openFiles = (path: string | null = null) => setFiles({ path });
+  // Stable, so the chat's memoized rows (they get it for path links)
+  // don't all redraw when App re-renders.
+  const openFiles = useCallback((path: string | null = null) => setFiles({ path }), []);
 
   return (
     <SafeAreaProvider>

@@ -104,3 +104,25 @@ export function parseMarkdown(src: string): Block[] {
 
   return blocks;
 }
+
+// Parsed blocks per text (1.13.0), so a reply row that renders again
+// (scrolled back into view, the list refreshed) never parses its text
+// again. Bounded: the least recently used text goes first.
+export const PARSE_CACHE_MAX = 200;
+const parsed = new Map<string, Block[]>();
+
+export function parseMarkdownCached(src: string): Block[] {
+  const hit = parsed.get(src);
+  if (hit) {
+    parsed.delete(src); // most recently used goes last
+    parsed.set(src, hit);
+    return hit;
+  }
+  const blocks = parseMarkdown(src);
+  parsed.set(src, blocks);
+  if (parsed.size > PARSE_CACHE_MAX) {
+    const oldest = parsed.keys().next().value;
+    if (oldest !== undefined) parsed.delete(oldest);
+  }
+  return blocks;
+}

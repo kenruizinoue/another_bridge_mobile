@@ -68,3 +68,29 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('')).toEqual([]);
   });
 });
+
+describe('parseMarkdownCached (1.13.0)', () => {
+  const { parseMarkdownCached, PARSE_CACHE_MAX } = require('../markdown');
+
+  it('parses a text once and returns the same blocks after', () => {
+    const first = parseMarkdownCached('**cached** reply');
+    expect(first).toEqual(parseMarkdown('**cached** reply'));
+    expect(parseMarkdownCached('**cached** reply')).toBe(first);
+  });
+
+  it('forgets the least recently used text past its bound', () => {
+    const kept = parseMarkdownCached('kept text');
+    let firstFiller: unknown;
+    for (let i = 0; i < PARSE_CACHE_MAX; i++) {
+      const blocks = parseMarkdownCached(`filler ${i}`);
+      if (i === 0) firstFiller = blocks;
+      if (i === PARSE_CACHE_MAX / 2) parseMarkdownCached('kept text'); // used again, so recent
+    }
+    // the oldest filler was dropped, so it is parsed again
+    const again = parseMarkdownCached('filler 0');
+    expect(again).not.toBe(firstFiller);
+    expect(again).toEqual(parseMarkdown('filler 0'));
+    // the text used again in the middle stayed
+    expect(parseMarkdownCached('kept text')).toBe(kept);
+  });
+});

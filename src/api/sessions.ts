@@ -172,13 +172,19 @@ export async function fetchSessions(limit = 100): Promise<SessionCard[]> {
 
 // One newest-first page of a conversation. Omit `before` for the latest
 // page, then pass the returned `next_before` to walk toward the top.
+// `after` (catch-up, bridge ticket 35) asks only for turns newer than that
+// index; the bridge echoes it, and an older bridge ignores it and sends
+// the latest page. `before` and `after` can't go together.
 export async function fetchMessages(
   sessionId: string,
   before?: number | null,
   limit = 50,
+  after?: number | null,
 ): Promise<MessagesPage> {
+  if (before != null && after != null) throw new Error('fetchMessages takes before or after, not both.');
   const q = new URLSearchParams({ limit: String(limit) });
   if (before != null) q.set('before', String(before));
+  if (after != null) q.set('after', String(after));
   return apiGet<MessagesPage>(`/sessions/${sessionId}/messages?${q}`);
 }
 

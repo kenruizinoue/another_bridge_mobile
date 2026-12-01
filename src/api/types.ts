@@ -47,4 +47,7 @@ export type MessagesPage = {
   total: number;
   has_more: boolean;
   next_before: number | null;
+  // Echo of the `after` query (bridge ticket 35): the page then holds only
+  // turns newer than it. Missing on older bridges, which ignore `after`.
+  after?: number;
 };

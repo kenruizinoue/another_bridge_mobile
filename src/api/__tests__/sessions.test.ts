@@ -148,6 +148,22 @@ describe('endpoint wrappers', () => {
     expect(apiGetMock).toHaveBeenCalledWith('/sessions/sid/messages?limit=25&before=42');
   });
 
+  it('fetchMessages sends after for catch-up, and never with before (1.13.0)', async () => {
+    apiGetMock.mockResolvedValue({});
+    await fetchMessages('sid', null, 50, 7);
+    expect(apiGetMock).toHaveBeenCalledWith('/sessions/sid/messages?limit=50&after=7');
+
+    await fetchMessages('sid', null, 50, 0);
+    expect(apiGetMock).toHaveBeenLastCalledWith('/sessions/sid/messages?limit=50&after=0');
+
+    await fetchMessages('sid', undefined, 50, null);
+    expect(apiGetMock).toHaveBeenLastCalledWith('/sessions/sid/messages?limit=50');
+
+    apiGetMock.mockClear();
+    await expect(fetchMessages('sid', 3, 50, 7)).rejects.toThrow(/before or after/);
+    expect(apiGetMock).not.toHaveBeenCalled();
+  });
+
   it('resumeStatus hits the status endpoint', async () => {
     apiGetMock.mockResolvedValue({});
     await resumeStatus('sid');
