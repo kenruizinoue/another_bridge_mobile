@@ -1,10 +1,11 @@
-// The big one-time downloads (Whisper, the Neural voices), kept outside the
+// The big one-time downloads (Whisper, Parakeet, the Neural voices), kept outside the
 // Settings sheet so closing it loses nothing (1.28.0). iOS goes on with them
 // while another app is open; closing this app, or updating it, stops them.
 import { useSyncExternalStore } from 'react';
 
 export type Download = { fraction: number; state: 'running' | 'failed' };
 export const WHISPER_DOWNLOAD = 'whisper';
+export const PARAKEET_DOWNLOAD = 'parakeet';
 export const voiceDownload = (id: string) => `voice:${id}`;
 
 let all: Record<string, Download> = {};

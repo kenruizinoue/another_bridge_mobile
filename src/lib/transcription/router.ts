@@ -1,6 +1,9 @@
 import { appleTranscriber } from './appleTranscriber';
 import { reportWriting } from '../voice/engineStatus';
+import { parakeetNative } from '../../../modules/parakeet';
 import { openaiTranscriber } from './openaiTranscriber';
+import { parakeetModel } from './parakeetModel';
+import { createParakeetTranscriber } from './parakeetTranscriber';
 import { getTranscribePreference } from './preference';
 import type { TranscribeOptions, Transcriber, TranscriptionEngine } from './types';
 import { whisperModel } from './whisperModel';
@@ -10,15 +13,17 @@ export type TranscriptionResult =
   | { text: string; engine: TranscriptionEngine }
   | { text: null; engine: null };
 
-// Fallback chain: the preferred engine first, then the rest in this order.
-const FALLBACK_ORDER: TranscriptionEngine[] = ['whisper', 'apple', 'openai'];
+// Fallback chain: the preferred engine first, then the rest in this order
+// (the most accurate of the ones on the phone first).
+const FALLBACK_ORDER: TranscriptionEngine[] = ['parakeet', 'whisper', 'apple', 'openai'];
 
 function engineOrder(preferred: TranscriptionEngine): TranscriptionEngine[] {
   return [preferred, ...FALLBACK_ORDER.filter((engine) => engine !== preferred)];
 }
 
 export type TranscriptionRouterDeps = {
-  adapters: Record<TranscriptionEngine, Transcriber>;
+  /** An engine left out is skipped. */
+  adapters: Partial<Record<TranscriptionEngine, Transcriber>>;
   getPreference: () => Promise<TranscriptionEngine>;
   /** Told which engine wrote the text. */
   onUsed?: (used: TranscriptionEngine, chosen: TranscriptionEngine) => void;
@@ -55,6 +60,7 @@ export const transcriptionRouter = createTranscriptionRouter({
   adapters: {
     apple: appleTranscriber,
     whisper: createWhisperTranscriber(whisperModel),
+    parakeet: createParakeetTranscriber(parakeetModel, parakeetNative),
     openai: openaiTranscriber,
   },
   getPreference: getTranscribePreference,

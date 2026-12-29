@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.29.0] - 2026-12-29
+
+### Added
+
+- Parakeet as a fourth transcription engine, on the phone and free. NVIDIA's
+  Parakeet TDT v3 runs through FluidAudio (CoreML) in the app's own native
+  module, `modules/parakeet`. English and Spanish among its 25 European
+  languages, no Japanese; it finds the language by itself. One 480 MB
+  download from Settings. When the chosen engine fails, Parakeet is tried
+  first if its model is there. The app now needs iOS 17. Ticket 60.
+
+### Fixed
+
+- After a reply, talk mode said "Apple failed, so Whisper writes your words"
+  and kept saying it until talk mode was closed and opened again. The mic
+  that listens for an interruption closes late, and its "aborted" was taken
+  for an error of the next mic and of Apple's file transcription. One bad
+  start also turned Apple's live words off for the whole talk. Now the late
+  signals are ignored, the live mic gets a second try, and the notice goes
+  away as soon as Apple writes again. Ticket 59.
+
 ## [1.28.2] - 2026-12-29
 
 ### Fixed

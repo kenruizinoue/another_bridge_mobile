@@ -2,7 +2,7 @@
   "expo": {
     "name": "another_bridge_mobile",
     "slug": "another_bridge_mobile",
-    "version": "1.28.2",
+    "version": "1.29.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -49,6 +49,14 @@
         {
           "microphonePermission": "Record your voice to dictate a message into the composer.",
           "speechRecognitionPermission": "Transcribe your voice into text on device."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "17.0"
+          }
         }
       ]
     ]

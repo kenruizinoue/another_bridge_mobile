@@ -14,7 +14,7 @@ function fake(
 }
 
 function makeRouter(
-  adapters: Record<TranscriptionEngine, Transcriber>,
+  adapters: Partial<Record<TranscriptionEngine, Transcriber>>,
   preferred: TranscriptionEngine,
 ) {
   return createTranscriptionRouter({ adapters, getPreference: async () => preferred });
@@ -78,4 +78,13 @@ it('a non-apple preference goes first', async () => {
     text: 'from openai',
     engine: 'openai',
   });
+});
+
+it('Parakeet is tried first when the chosen engine fails', async () => {
+  const apple = fake('apple', true, null);
+  const parakeet = fake('parakeet', true, 'from parakeet');
+  const whisper = fake('whisper', true, 'from whisper');
+  const router = makeRouter({ apple, parakeet, whisper }, 'apple');
+  expect(await router.transcribe('file://a.wav')).toEqual({ text: 'from parakeet', engine: 'parakeet' });
+  expect(whisper.transcribe).not.toHaveBeenCalled();
 });

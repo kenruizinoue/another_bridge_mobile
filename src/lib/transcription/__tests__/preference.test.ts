@@ -15,7 +15,7 @@ it('defaults to apple when nothing is stored', async () => {
 });
 
 it('round-trips each engine', async () => {
-  for (const engine of ['whisper', 'openai', 'apple'] as const) {
+  for (const engine of ['whisper', 'parakeet', 'openai', 'apple'] as const) {
     await setTranscribePreference(engine);
     expect(await getTranscribePreference()).toBe(engine);
   }

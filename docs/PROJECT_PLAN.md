@@ -156,6 +156,8 @@ the bundle. After this pass:
 | 56 | No gaps in the Neural voice (1.28.1) | Built (2026-12-29), to be tried on the phone |
 | 57 | Keep music (Spotify) playing in talk mode: a switch in Settings, off by default; share the audio session and lower the music while Ken or Claude talks; on the phone's speaker, no interrupting by voice, since lyrics count as words. Test wired, AirPods, speaker and car | Future idea (2026-12-29), not started |
 | 58 | Loading a Neural voice must not turn the mic off (1.28.2) | Built (2026-12-29), to be tried on the phone |
+| 59 | "Apple failed" after a reply must not stick (1.29.0) | Built (2026-12-29), to be tried on the phone |
+| 60 | Parakeet v3 on the phone as a fourth transcription engine (1.29.0) | Works on the phone (2026-12-29) |
 
 ## Phase 1: no secrets, safe by default
 
@@ -1208,6 +1210,96 @@ Work:
 
 Decision: talk mode always uses Phone, since it speaks the reply while it
 streams. Answering a question in the tab from the phone is not built.
+
+### Ticket 59 - "Apple failed" after a reply must not stick
+
+Objective:
+
+- Ken, 2026-12-29: after a reply, the next turn said "Apple failed, so
+  Whisper writes your words". Closing and opening talk mode fixed it.
+
+Cause, read in the code and in expo-speech-recognition 56.0.1 (not
+measured on the phone, there is no log there):
+
+- Every listener hears every recognition. `abort()` sends an "aborted"
+  error and later an "end". The mic that listens for an interruption is
+  aborted when Ken's turn starts, and its signals can arrive while the next
+  recognition opens.
+- `liveCapture` took that "aborted" for its own error and refused to open.
+  `appleTranscriber` took the late "end" or "aborted" for the end of its
+  file and returned nothing, so the router went on to Whisper.
+- One refused start set `liveOff` for the whole talk, and "Apple failed"
+  stayed until the engines were checked again (talk mode opened).
+
+TDD work:
+
+- `liveCapture`: an "aborted" while opening is ignored.
+- `appleTranscriber`: only an "end" or a result after its own "start"
+  counts; "aborted" never ends it. New test file.
+- `useVoiceConversation`: two bad starts in a row (`LIVE_TRIES`) before the
+  recorder takes the rest of the talk; a turn sent from live words resets
+  the count.
+- `engineStatus`: "X failed" is dropped when X writes again
+  (`reportWriting`), or when Apple's live words were sent
+  (`reportLiveWrote`). "isn't downloaded" and "no key" stay.
+
+Edge cases:
+
+- A real error while opening (audio-capture, not-allowed) still refuses.
+- The opening timeout still refuses, and counts as one bad start.
+
+Acceptance criteria:
+
+- After several replies in a row the pill never shows "Apple failed" by
+  itself, and Apple's live words keep going out. To be tried on the phone.
+
+### Ticket 60 - Parakeet v3 on the phone
+
+Objective:
+
+- A free, on-device engine more accurate than Whisper small for Ken's
+  English and Spanish. iPhone 12 Pro Max (A14, 6 GB).
+
+Design:
+
+- `modules/parakeet`: a local Expo module (Swift). It depends on the
+  FluidAudio pod 0.7.x, which on iOS ships speech recognition only, so no
+  second espeak beside the Neural voices. `isDownloaded`, `download` (with
+  `progress` events counted from the bytes on disk, since FluidAudio
+  reports none), `transcribe(uri)`, `remove`. The model lives in the app's
+  Application Support folder.
+- FluidAudio needs iOS 17: `expo-build-properties` sets
+  `ios.deploymentTarget` 17.0. In the existing `ios/` folder (not
+  prebuilt again) `Podfile.properties.json` and the project's
+  `IPHONEOS_DEPLOYMENT_TARGET` were changed by hand, then `pod install`.
+- `lib/transcription/parakeetModel.ts` and `parakeetTranscriber.ts` follow
+  the Whisper pair. The engine type, preference, router, engine status,
+  downloads and Settings know `parakeet`. Fallback order: parakeet,
+  whisper, apple, openai.
+- The official React Native wrapper (@fluidinference/react-native-fluidaudio
+  0.1.0) was not used: old bridge architecture only, and it brings
+  diarization and voices the app doesn't need.
+
+TDD work:
+
+- Model: ready without download, download with progress, failed download,
+  no native module, remove.
+- Transcriber: writes, skipped without the model, null on error or empty.
+- Router order, preference round trip, engine status, Settings tab and
+  download states.
+
+Edge cases:
+
+- A build without the native module: the tab says so and Apple writes.
+- Parakeet has no Japanese and takes no language setting or word list.
+- In talk mode Apple still shows the live words; Parakeet writes the final
+  text within `FINAL_TEXT_MS`, else the live words go out.
+
+Acceptance criteria:
+
+- Settings shows Parakeet, downloads the model with progress, and a turn
+  is written by it. To be tried on the phone: speed on the A14 and the
+  first load of the model.
 
 ## Optional, not scheduled
 

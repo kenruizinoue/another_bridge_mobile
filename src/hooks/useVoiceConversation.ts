@@ -16,6 +16,7 @@ import {
   type SendHow,
 } from '../lib/voice/conversationMachine';
 import { holdAudio } from '../lib/voice/audioHold';
+import { reportLiveWrote } from '../lib/voice/engineStatus';
 import { playCue, type CuePlayer } from '../lib/voice/cues';
 import { ownWordsStart, wordsFrom } from '../lib/voice/overVoice';
 import { getBargeInEnabled, markOpening } from '../lib/voice/preference';
@@ -45,6 +46,8 @@ export const FINAL_TEXT_MS = 8000;
 const LIVE_SPEECH_DB = -30;
 /** Ending by itself sooner than this means it doesn't work here right now. */
 const LIVE_BROKEN_MS = 2000;
+/** Bad starts in a row before the recorder takes the talk. */
+const LIVE_TRIES = 2;
 
 /** The mic that waits for an interruption is opened again when it ends by
  *  itself, but not over and over when it doesn't work here. */
@@ -87,12 +90,19 @@ export type VoiceConversationDeps = {
   /** Keeps the phone's audio on between sounds (lib/voice/audioHold). */
   hold?: (on: boolean) => Promise<void>;
   /** The mic that writes the words down while Ken talks (1.20.0). */
-  live?: { available: () => Promise<boolean>; start: StartLive; isFinal?: () => Promise<boolean> };
+  live?: {
+    available: () => Promise<boolean>;
+    start: StartLive;
+    isFinal?: () => Promise<boolean>;
+    /** Its words were sent as they are. */
+    wrote?: () => void;
+  };
 };
 
 const realLive: NonNullable<VoiceConversationDeps['live']> = {
   available: liveAvailable,
   isFinal: liveIsFinal,
+  wrote: reportLiveWrote,
   start: (language, on, options) =>
     options?.overVoice ? markOpening(() => startLive(language, on, options)) : startLive(language, on, options),
 };
@@ -161,6 +171,13 @@ export default function useVoiceConversation(
   const liveRef = useRef<LiveCapture | null>(null);
   const liveClosing = useRef<Promise<unknown>>(Promise.resolve());
   const liveOff = useRef(false); // it failed; the recorder does this talk
+  // One bad start says little: the mic before it may have closed late. Two
+  // in a row and the recorder takes the rest of the talk (1.28.3).
+  const liveFails = useRef(0);
+  const liveFailed = () => {
+    liveFails.current += 1;
+    if (liveFails.current >= LIVE_TRIES) liveOff.current = true;
+  };
   // The mic that waits for an interruption while Claude works or speaks.
   const watchRef = useRef<LiveCapture | null>(null);
   const watchRun = useRef(0);
@@ -436,7 +453,7 @@ export default function useVoiceConversation(
               if (liveRef.current !== capture || machine.state() !== 'listening') return;
               // Broken here, so the recorder takes over for this talk.
               const broken = Date.now() - startedAt < LIVE_BROKEN_MS;
-              if (broken) liveOff.current = true;
+              if (broken) liveFailed();
               // With nothing said, listen again; else use what there is.
               const nothing = !words && (broken || reason === 'no-speech');
               runEffects(nothing ? machine.onNoSpeech() : machine.onEndOfSpeech());
@@ -448,7 +465,7 @@ export default function useVoiceConversation(
           }
           liveRef.current = capture;
         } catch {
-          liveOff.current = true;
+          liveFailed();
           await configureTalkAudioSession();
         }
       }
@@ -518,6 +535,8 @@ export default function useVoiceConversation(
         const text = wordsFrom(said.text, ownFrom.current);
         // An interruption has no recording, so its live words are final too.
         if (text && (!said.uri || !live.isFinal || (await live.isFinal()))) {
+          liveFails.current = 0;
+          live.wrote?.();
           // Ken saw the words while he talked, so they go out at once.
           runEffects(machine.onTranscript(text));
           runEffects(machine.onConfirmElapsed());
@@ -627,6 +646,7 @@ export default function useVoiceConversation(
         awayRef.current = false;
         setAway(false);
         liveOff.current = false; // trouble in the background says nothing about now
+        liveFails.current = 0;
         watchFails.current = 0;
         const resume = micPaused.current && machine.state() === 'listening';
         micPaused.current = false;
@@ -648,6 +668,7 @@ export default function useVoiceConversation(
       void speaker.prewarm?.();
       readerRef.current.reset();
       liveOff.current = false;
+      liveFails.current = 0;
       watchFails.current = 0;
       aloud.current = '';
       setHeard('');

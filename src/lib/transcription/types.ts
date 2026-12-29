@@ -3,7 +3,7 @@
 // success or null on ANY failure so the router can fall back to the
 // next engine instead of surfacing partial errors.
 
-export type TranscriptionEngine = 'apple' | 'whisper' | 'openai';
+export type TranscriptionEngine = 'apple' | 'whisper' | 'parakeet' | 'openai';
 
 // Dictation languages offered in settings. Pinning the language (instead
 // of letting engines auto-detect) is what stops Whisper from hearing

@@ -65,6 +65,13 @@ it('refuses when the mic does not open', async () => {
   await check;
 });
 
+it('opens even when the turn before says "aborted" late', async () => {
+  const started = startLive('en-US', { onText: jest.fn(), onEnded: jest.fn() });
+  emit('error', { error: 'aborted' });
+  emit('start');
+  expect(await started).toBeDefined();
+});
+
 it('reads the level', () => {
   expect(dbFromVolume(-2)).toBe(-60);
   expect(dbFromVolume(4)).toBe(-30);

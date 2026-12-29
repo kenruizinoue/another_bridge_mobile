@@ -71,16 +71,28 @@ export const appleTranscriber: Transcriber = {
 
       subscriptions.push(
         ExpoSpeechRecognitionModule.addListener('result', (event) => {
+          if (!started) return;
           const transcript = event?.results?.[0]?.transcript;
           if (typeof transcript === 'string' && transcript.length > 0) {
             finalText = transcript;
           }
         }),
       );
+      // Every listener hears every recognition, so the live mic that was open
+      // just before can still say "aborted" and "end" here. Only what comes
+      // after this one's own start counts (1.28.3).
+      let started = false;
+      subscriptions.push(ExpoSpeechRecognitionModule.addListener('start', () => (started = true)));
       subscriptions.push(
-        ExpoSpeechRecognitionModule.addListener('end', () => done(finalText.trim() || null)),
+        ExpoSpeechRecognitionModule.addListener('end', () => {
+          if (started) done(finalText.trim() || null);
+        }),
       );
-      subscriptions.push(ExpoSpeechRecognitionModule.addListener('error', () => done(null)));
+      subscriptions.push(
+        ExpoSpeechRecognitionModule.addListener('error', (event) => {
+          if (event?.error !== 'aborted') done(null);
+        }),
+      );
 
       try {
         ExpoSpeechRecognitionModule.start({

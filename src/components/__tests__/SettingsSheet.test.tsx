@@ -1,4 +1,4 @@
-// The settings sheet: three engine tabs (same trio as another_interviewer),
+// The settings sheet: the engine tabs (Apple, Whisper, Parakeet, OpenAI),
 // the whisper model download kick, and the version row.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -10,6 +10,7 @@ import {
   setTranscribePreference,
   setVoiceLanguage,
 } from '../../lib/transcription/preference';
+import { parakeetModel } from '../../lib/transcription/parakeetModel';
 import { whisperModel } from '../../lib/transcription/whisperModel';
 
 jest.mock('../../lib/transcription/preference', () => ({
@@ -27,6 +28,17 @@ jest.mock('../../lib/transcription/whisperModel', () => ({
   },
 }));
 
+jest.mock('../../lib/transcription/parakeetModel', () => ({
+  PARAKEET_MODEL_SIZE_MB: 480,
+  parakeetModel: {
+    supported: true,
+    isReady: jest.fn(),
+    getState: jest.fn(),
+    ensureReady: jest.fn(),
+  },
+}));
+
+const parakeet = parakeetModel as unknown as Record<'isReady' | 'getState' | 'ensureReady', jest.Mock>;
 const getPrefMock = getTranscribePreference as jest.Mock;
 const setPrefMock = setTranscribePreference as jest.Mock;
 const getLangMock = getVoiceLanguage as jest.Mock;
@@ -42,6 +54,9 @@ beforeEach(() => {
   isReadyMock.mockResolvedValue(false);
   getStateMock.mockReturnValue('not-downloaded');
   ensureReadyMock.mockResolvedValue(true);
+  parakeet.isReady.mockResolvedValue(false);
+  parakeet.getState.mockReturnValue('not-downloaded');
+  parakeet.ensureReady.mockResolvedValue(true);
 });
 
 it('shows the three engine tabs and the app version', async () => {
@@ -49,6 +64,7 @@ it('shows the three engine tabs and the app version', async () => {
 
   expect(screen.getByTestId('engine-apple')).toBeOnTheScreen();
   expect(screen.getByTestId('engine-whisper')).toBeOnTheScreen();
+  expect(screen.getByTestId('engine-parakeet')).toBeOnTheScreen();
   expect(screen.getByTestId('engine-openai')).toBeOnTheScreen();
   // Constants.expoConfig is not populated under jest — assert the row,
   // not the resolved number.
@@ -187,4 +203,33 @@ it('openai tab shows voice chips and persists the choice', async () => {
   await fireEvent.press(await screen.findByTestId('speech-openai'));
   await fireEvent.press(await screen.findByTestId('openai-voice-nova'));
   expect(await AsyncStorage.getItem('speech-openai-voice')).toBe('nova');
+});
+
+it('selecting Parakeet with no model kicks its download', async () => {
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  await screen.findByTestId('engine-parakeet');
+  await fireEvent.press(screen.getByTestId('engine-parakeet'));
+  await waitFor(() => expect(parakeet.ensureReady).toHaveBeenCalled());
+  expect(setPrefMock).toHaveBeenCalledWith('parakeet');
+  expect(ensureReadyMock).not.toHaveBeenCalled();
+});
+
+it('Parakeet already on the phone is not downloaded again', async () => {
+  parakeet.isReady.mockResolvedValue(true);
+  parakeet.getState.mockReturnValue('ready');
+  getPrefMock.mockResolvedValue('parakeet');
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  expect(await screen.findByText(/Parakeet model downloaded/)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByTestId('engine-parakeet'));
+  await waitFor(() => expect(setPrefMock).toHaveBeenCalledWith('parakeet'));
+  expect(parakeet.ensureReady).not.toHaveBeenCalled();
+});
+
+it('a missing Parakeet model says Apple writes, and a tap downloads it', async () => {
+  getPrefMock.mockResolvedValue('parakeet');
+  parakeet.ensureReady.mockResolvedValue(false);
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  expect(await screen.findByTestId('parakeet-retry')).toHaveTextContent(/Not downloaded, so Apple writes/);
+  await fireEvent.press(screen.getByTestId('parakeet-retry'));
+  await waitFor(() => expect(screen.getByTestId('parakeet-retry')).toHaveTextContent(/download failed/));
 });

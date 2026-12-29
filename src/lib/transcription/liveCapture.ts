@@ -121,6 +121,9 @@ export const startLive: StartLive = (language, on, { overVoice = false } = {}) =
         if (phase === 'open') on.onText(said);
       }),
       ExpoSpeechRecognitionModule.addListener('error', (e) => {
+        // The mic before this one, closing late. Taken for this one's own
+        // error it shut Apple out for the whole talk (1.28.3).
+        if (phase === 'opening' && e?.error === 'aborted') return;
         problem = e?.error ?? 'error';
         if (phase === 'opening') finish();
       }),

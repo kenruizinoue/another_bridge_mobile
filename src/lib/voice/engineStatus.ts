@@ -9,6 +9,7 @@ import { isVoiceReady } from '../speech/neural/neuralModel';
 import { getVoice } from '../speech/neural/voices';
 import { getNeuralVoiceId, getOpenAiVoice, getSpeechEngine, type SpeechEngine } from '../speech/preference';
 import { getTranscribePreference, getVoiceLanguage } from '../transcription/preference';
+import { parakeetModel } from '../transcription/parakeetModel';
 import type { TranscriptionEngine } from '../transcription/types';
 import { whisperModel } from '../transcription/whisperModel';
 
@@ -16,7 +17,12 @@ import { whisperModel } from '../transcription/whisperModel';
 export type InUse = { name: string; problem: string | null };
 export type EngineStatus = { voice: InUse; writing: InUse };
 
-const WRITING: Record<TranscriptionEngine, string> = { apple: 'Apple', whisper: 'Whisper', openai: 'OpenAI' };
+const WRITING: Record<TranscriptionEngine, string> = {
+  apple: 'Apple',
+  whisper: 'Whisper',
+  parakeet: 'Parakeet',
+  openai: 'OpenAI',
+};
 
 let status: EngineStatus | null = null;
 let round = 0;
@@ -55,6 +61,9 @@ export async function checkWriting(): Promise<InUse> {
   if (engine === 'whisper' && !(await whisperModel.isReady())) {
     return { name: 'Apple', problem: "Whisper isn't downloaded" };
   }
+  if (engine === 'parakeet' && !(await parakeetModel.isReady())) {
+    return { name: 'Apple', problem: "Parakeet isn't downloaded" };
+  }
   if (engine === 'openai' && !getOpenAiApiKey()) return { name: 'Apple', problem: 'There is no OpenAI key' };
   return { name: WRITING[engine], problem: null };
 }
@@ -74,8 +83,17 @@ export function reportVoice(used: SpeechEngine, chosen: SpeechEngine): void {
   });
 }
 export function reportWriting(used: TranscriptionEngine, chosen: TranscriptionEngine): void {
-  if (!status || status.writing.problem || (used === chosen && status.writing.name === WRITING[used])) return;
+  if (!status) return;
+  // "X failed" is one bad turn and goes away when X writes again. Any other
+  // problem means the chosen engine can't run at all.
+  const failed = status.writing.problem?.endsWith(' failed') ?? false;
+  if (status.writing.problem && !failed) return;
+  if (used === chosen && status.writing.name === WRITING[used] && !failed) return;
   set({ ...status, writing: { name: WRITING[used], problem: used === chosen ? null : `${WRITING[chosen]} failed` } });
+}
+/** Apple's live words were sent as they are, so Apple works again. */
+export function reportLiveWrote(): void {
+  if (status?.writing.problem === 'Apple failed') set({ ...status, writing: { name: 'Apple', problem: null } });
 }
 
 export const useEngineStatus = () =>

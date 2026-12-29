@@ -556,7 +556,7 @@ describe('words written while Ken talks', () => {
     expect(onSend).toHaveBeenCalledWith('hello live', 'new');
   });
 
-  it('when it does not start, the recorder does the whole talk', async () => {
+  it('when it does not start twice in a row, the recorder does the rest of the talk', async () => {
     const f = fakeLive();
     f.start.mockRejectedValue(new Error('no'));
     const { hook, recorder, onError, queue } = await setup({ live: f.live });
@@ -566,15 +566,23 @@ describe('words written while Ken talks', () => {
     queue.push('no-speech-timeout');
     await tick(100);
     expect(recorder.record).toHaveBeenCalledTimes(2);
-    expect(f.start).toHaveBeenCalledTimes(1);
+    expect(f.start).toHaveBeenCalledTimes(2); // one bad start is not the end of it
+    queue.push('no-speech-timeout');
+    await tick(100);
+    expect(recorder.record).toHaveBeenCalledTimes(3);
+    expect(f.start).toHaveBeenCalledTimes(2);
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('when it dies right away, the recorder takes over', async () => {
+  it('when it dies right away twice, the recorder takes over', async () => {
     const f = fakeLive();
     const { hook, recorder } = await setup({ live: f.live });
     await act(async () => hook.result.current.toggle());
     await tick(200);
+    await act(async () => f.on.now?.onEnded('service-not-allowed'));
+    await tick(200);
+    expect(f.start).toHaveBeenCalledTimes(2); // it gets one more try
+    expect(recorder.record).not.toHaveBeenCalled();
     await act(async () => f.on.now?.onEnded('service-not-allowed'));
     await tick(0);
     expect(recorder.record).toHaveBeenCalledTimes(1);

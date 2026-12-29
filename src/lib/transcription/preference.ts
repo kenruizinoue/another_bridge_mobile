@@ -7,13 +7,16 @@ const LANG_KEY = 'voice-language';
 /**
  * Where voice transcription happens:
  *  - "apple"   on-device Apple Speech (iOS), free and offline. Default.
- *  - "whisper" on-device Whisper, best local quality, one-time model download.
+ *  - "whisper" on-device Whisper, one-time model download.
+ *  - "parakeet" on-device Parakeet TDT v3, fast and accurate for English and
+ *    Spanish, one-time model download.
  *  - "openai"  cloud, uses your OpenAI key (EXPO_PUBLIC_OPENAI_API_KEY).
  */
 export async function getTranscribePreference(): Promise<TranscriptionEngine> {
   const value = await AsyncStorage.getItem(KEY);
   if (value === 'openai') return 'openai';
   if (value === 'whisper') return 'whisper';
+  if (value === 'parakeet') return 'parakeet';
   // "apple", unknown values, or unset default to on-device Apple Speech.
   return 'apple';
 }

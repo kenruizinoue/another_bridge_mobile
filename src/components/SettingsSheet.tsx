@@ -22,11 +22,16 @@ import {
   setTranscribePreference,
   setVoiceLanguage,
 } from '../lib/transcription/preference';
-import { download, useDownloads, voiceDownload, WHISPER_DOWNLOAD } from '../lib/downloads';
+import { download, PARAKEET_DOWNLOAD, useDownloads, voiceDownload, WHISPER_DOWNLOAD } from '../lib/downloads';
 import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import { chooseVoice, LEVEL_NAME, refreshVoices, voiceFor, voicesFor } from '../lib/speech/appleVoices';
 import { expoSpeaker } from '../lib/speech/expoSpeaker';
 import { getBargeInEnabled, setBargeInEnabled } from '../lib/voice/preference';
+import {
+  PARAKEET_MODEL_SIZE_MB,
+  parakeetModel,
+  type ParakeetModelState,
+} from '../lib/transcription/parakeetModel';
 import type { TranscriptionEngine, VoiceLanguage } from '../lib/transcription/types';
 import {
   WHISPER_MODEL_SIZE_MB,
@@ -41,6 +46,7 @@ type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 const TABS: { key: TranscriptionEngine; label: string; icon: IoniconName }[] = [
   { key: 'apple', label: 'Apple', icon: 'phone-portrait' },
   { key: 'whisper', label: 'Whisper', icon: 'sparkles' },
+  { key: 'parakeet', label: 'Parakeet', icon: 'flash' },
   { key: 'openai', label: 'OpenAI', icon: 'cloud' },
 ];
 
@@ -71,6 +77,7 @@ export default function SettingsSheet({
   const [engine, setEngine] = useState<TranscriptionEngine>('apple');
   const [language, setLanguage] = useState<VoiceLanguage>('en-US');
   const [modelState, setModelState] = useState<WhisperModelState>('unknown');
+  const [parakeetState, setParakeetState] = useState<ParakeetModelState>('unknown');
   const downloads = useDownloads();
   const inUse = useEngineStatus();
   const [speechEngine, setSpeechEngineState] = useState<SpeechEngine>('device');
@@ -92,6 +99,7 @@ export default function SettingsSheet({
     void getTranscribePreference().then(setEngine);
     void getVoiceLanguage().then(setLanguage);
     void whisperModel.isReady().then(() => setModelState(whisperModel.getState()));
+    void parakeetModel.isReady().then(() => setParakeetState(parakeetModel.getState()));
     void getSpeechEngine().then(setSpeechEngineState);
     void refreshVoices().then(() => setVoicesRead((n) => n + 1));
     void getBargeInEnabled().then(setBargeIn);
@@ -122,6 +130,12 @@ export default function SettingsSheet({
     await refreshEngines();
   }, []);
 
+  const downloadParakeet = useCallback(async () => {
+    await download(PARAKEET_DOWNLOAD, (onProgress) => parakeetModel.ensureReady(onProgress));
+    setParakeetState(parakeetModel.getState());
+    await refreshEngines();
+  }, []);
+
   const select = useCallback(
     async (next: TranscriptionEngine) => {
       setEngine(next);
@@ -131,19 +145,27 @@ export default function SettingsSheet({
       } else {
         setModelState(whisperModel.getState());
       }
+      if (next === 'parakeet' && parakeetModel.supported && !(await parakeetModel.isReady())) {
+        void downloadParakeet();
+      } else {
+        setParakeetState(parakeetModel.getState());
+      }
       void refreshEngines();
     },
-    [downloadModel],
+    [downloadModel, downloadParakeet],
   );
 
   const whisperJob = downloads[WHISPER_DOWNLOAD];
+  const parakeetJob = downloads[PARAKEET_DOWNLOAD];
   const hasKey = getOpenAiApiKey() !== null;
   const description =
     engine === 'apple'
       ? 'On-device Apple Speech. Free, offline, audio never leaves the phone.'
       : engine === 'whisper'
         ? `On-device Whisper (small, multilingual). More accurate; one-time ${WHISPER_MODEL_SIZE_MB}MB model download.`
-        : 'Cloud transcription with your OpenAI key.';
+        : engine === 'parakeet'
+          ? `On-device Parakeet v3. Fast and accurate for English and Spanish (no Japanese), and it finds the language by itself; one-time ${PARAKEET_MODEL_SIZE_MB}MB model download.`
+          : 'Cloud transcription with your OpenAI key.';
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -214,6 +236,37 @@ export default function SettingsSheet({
                 <Text style={styles.modelError}>
                   {whisperJob ? 'The download failed' : 'Not downloaded'}, so Apple writes the text. Tap to
                   download it ({WHISPER_MODEL_SIZE_MB}MB).
+                </Text>
+              </Pressable>
+            )
+          ) : null}
+
+          {engine === 'parakeet' ? (
+            !parakeetModel.supported ? (
+              <Text style={styles.modelError} testID="parakeet-unsupported">
+                This build has no Parakeet in it, so Apple writes the text. Install the newest build.
+              </Text>
+            ) : parakeetJob?.state === 'running' ? (
+              <View style={styles.progressBlock}>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[styles.progressFill, { width: `${Math.round(parakeetJob.fraction * 100)}%` }]}
+                  />
+                </View>
+                <Text style={styles.progressText}>
+                  downloading model… {Math.round(parakeetJob.fraction * 100)}%
+                </Text>
+                <Text style={styles.downloadWarning} testID="parakeet-download-warning">
+                  {DOWNLOAD_NOTE}
+                </Text>
+              </View>
+            ) : parakeetState === 'ready' ? (
+              <Text style={styles.modelReady}>✓ Parakeet model downloaded</Text>
+            ) : (
+              <Pressable onPress={() => void downloadParakeet()} testID="parakeet-retry">
+                <Text style={styles.modelError}>
+                  {parakeetJob ? 'The download failed' : 'Not downloaded'}, so Apple writes the text. Tap to
+                  download it ({PARAKEET_MODEL_SIZE_MB}MB).
                 </Text>
               </Pressable>
             )
