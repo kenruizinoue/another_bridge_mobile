@@ -87,14 +87,33 @@ it('shows both language tabs and persists a language change', async () => {
   await waitFor(() => expect(setLangMock).toHaveBeenCalledWith('es-ES'));
 });
 
-it('warns to keep the app open while the model downloads', async () => {
+it('Whisper chosen but missing says who writes, and offers the download', async () => {
+  getPrefMock.mockResolvedValue('whisper');
+  ensureReadyMock.mockResolvedValue(false);
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  expect(await screen.findByTestId('whisper-retry')).toHaveTextContent(/Not downloaded, so Apple writes/);
+  await fireEvent.press(screen.getByTestId('whisper-retry'));
+  await waitFor(() => expect(screen.getByTestId('whisper-retry')).toHaveTextContent(/download failed/));
+});
+
+it('warns when the chosen reply voice is not on the phone', async () => {
+  await AsyncStorage.setItem('speech-engine', 'neural');
+  await AsyncStorage.setItem('speech-neural-voice', 'ryan-high');
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  expect(await screen.findByTestId('voice-problem')).toHaveTextContent(
+    /Ryan \(male, high\) isn't downloaded, so you hear /,
+  );
+  await AsyncStorage.clear();
+});
+
+it('says what stops a running download', async () => {
   // A download that never finishes keeps the sheet in the downloading state.
   ensureReadyMock.mockReturnValue(new Promise(() => {}));
   await render(<SettingsSheet visible onClose={jest.fn()} />);
 
   await fireEvent.press(screen.getByTestId('engine-whisper'));
   await waitFor(() => expect(screen.getByTestId('download-warning')).toBeOnTheScreen());
-  expect(screen.getByTestId('download-warning')).toHaveTextContent(/Keep the app open/);
+  expect(screen.getByTestId('download-warning')).toHaveTextContent(/Closing or updating/);
 });
 
 it('selecting OpenAI without a key shows the missing-key warning', async () => {

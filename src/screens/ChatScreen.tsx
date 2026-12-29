@@ -35,6 +35,7 @@ import useVoiceInput from '../hooks/useVoiceInput';
 import { loadDraft, saveDraft } from '../lib/drafts';
 import { createReplyWatcher } from '../lib/voice/replyWatcher';
 import { speechForReply, spokenSendError } from '../lib/voice/speechReply';
+import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import type { SendHow } from '../lib/voice/conversationMachine';
 import { createTabTalk } from '../lib/voice/tabTalk';
 import { replyInTab, spokenHold, spokenQuestion, type SaidInTab } from '../lib/voice/talkInTab';
@@ -252,6 +253,12 @@ export default function ChatScreen({
       'plain-text',
       item.text,
     );
+
+  const engines = useEngineStatus();
+  const talking = conversation.active;
+  useEffect(() => {
+    if (talking) void refreshEngines();
+  }, [talking]);
 
   // Live reading: while the reply streams, its spoken part is read aloud
   // as it arrives (the hook skips the end-of-turn summary when this ran).
@@ -532,6 +539,7 @@ export default function ChatScreen({
             onDropAdding={conversation.dropAdding}
             onStopWork={conversation.stopWork}
             watching={conversation.watching}
+            engines={engines}
             onInterrupt={conversation.interrupt}
             onExit={conversation.toggle}
           />

@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.28.2] - 2026-12-29
+
+### Fixed
+
+- With a Neural voice chosen, words went missing from what Ken said. Loading
+  the voice switched the iPhone to playback only, so the mic recorded silence.
+  The library is patched after every npm install. Ticket 58.
+
+## [1.28.1] - 2026-12-29
+
+### Fixed
+
+- The Neural voice said "Yes," and then went silent while the rest was being
+  made. It starts once the rest will be ready in time, and pieces end at
+  sentences or commas instead of anywhere. Ticket 56.
+
+## [1.28.0] - 2026-12-29
+
+### Added
+
+- Talk mode shows which voice speaks and which engine writes, and says why
+  when it isn't the chosen one ("Whisper isn't downloaded, so Apple writes
+  your words"). Settings warns too. Ticket 55.
+
+### Fixed
+
+- A missing Whisper model or Neural voice offers its download, and a failed
+  one says so. Progress survives closing Settings. Settings scrolls.
+- With Whisper chosen but missing, the live words go out at once instead of
+  being written by Apple a second time.
+
+## [1.27.1] - 2026-12-29
+
+### Fixed
+
+- Going to another app in talk mode ended it with "Could not open the
+  microphone". Now the mic closes when the app is left and opens again, with
+  the chime, on the way back. What was said until then is sent, and a reply
+  is still read aloud meanwhile. Ticket 54.
+
 ## [1.27.0] - 2026-12-29
 
 ### Added

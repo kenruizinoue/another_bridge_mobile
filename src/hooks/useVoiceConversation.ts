@@ -1,6 +1,7 @@
 import { AudioModule, useAudioRecorder } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { speechRouter } from '../lib/speech/router';
 import type { Speaker } from '../lib/speech/types';
 import { getVoiceLanguage } from '../lib/transcription/preference';
@@ -171,6 +172,12 @@ export default function useVoiceConversation(
   const lastWordAt = useRef(0);
   const lastWords = useRef('');
   const aloud = useRef('');
+  // Ken is in another app, or the phone is locked. iOS opens no mic then,
+  // and it shouldn't hear what he does there (1.27.1).
+  const awayRef = useRef(false);
+  const [away, setAway] = useState(false);
+  const micPaused = useRef(false); // his turn waits for him to come back
+  const captureRun = useRef(0);
   const speakingRef = useRef(false);
   const [state, setState] = useState<ConversationState>('idle');
   const [heard, setHeard] = useState(''); // the words so far, while Ken talks
@@ -387,6 +394,11 @@ export default function useVoiceConversation(
 
   startCaptureRef.current = async (quiet = false) => {
     closeWatch();
+    const mine = (captureRun.current += 1);
+    if (awayRef.current) {
+      micPaused.current = true;
+      return;
+    }
     ownFrom.current = 0;
     lastWords.current = '';
     if (capturingRef.current) {
@@ -405,7 +417,7 @@ export default function useVoiceConversation(
       // recorded as speech.
       if (!quiet) await cue('listen');
       // Ken may have left talk mode while the chime played.
-      const wanted = () => machine.state() === 'listening';
+      const wanted = () => machine.state() === 'listening' && !awayRef.current && mine === captureRun.current;
       setHeard('');
       await liveClosing.current;
       if (!liveOff.current && (await live.available())) {
@@ -479,6 +491,11 @@ export default function useVoiceConversation(
         runEffects(machine.onEndOfSpeech());
       }, MAX_RECORDING_MS);
     } catch (e) {
+      if (mine !== captureRun.current) return;
+      if (awayRef.current) {
+        micPaused.current = true;
+        return;
+      }
       const why = micProblem(e);
       onError(`Could not open the microphone. ${why ? `iPhone says: ${why}` : ''}`.trim());
       runEffects(machine.stop());
@@ -549,7 +566,7 @@ export default function useVoiceConversation(
   };
 
   // Ken can cut in the whole time Claude works or speaks.
-  const canCutIn = state === 'waitingReply' || state === 'speaking';
+  const canCutIn = !away && (state === 'waitingReply' || state === 'speaking');
   useEffect(() => {
     if (!canCutIn) return;
     openWatchRef.current();
@@ -591,7 +608,40 @@ export default function useVoiceConversation(
     return () => void hold(false);
   }, [active, hold]);
 
+  // Leaving the app: the mic closes, and what he had said goes out. Claude
+  // keeps working and the reply is still read aloud. Coming back: if it is
+  // his turn, the mic opens again with the chime.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'background' && !awayRef.current) {
+        awayRef.current = true;
+        setAway(true);
+        if (machine.state() !== 'listening') return;
+        if (lastWords.current) {
+          runEffects(machine.onEndOfSpeech());
+          return;
+        }
+        micPaused.current = true;
+        void stopCaptureRef.current(false);
+      } else if (next === 'active' && awayRef.current) {
+        awayRef.current = false;
+        setAway(false);
+        liveOff.current = false; // trouble in the background says nothing about now
+        watchFails.current = 0;
+        const resume = micPaused.current && machine.state() === 'listening';
+        micPaused.current = false;
+        if (machine.state() === 'idle') return;
+        void (async () => {
+          await hold(true); // the other app may have taken the audio
+          if (resume && machine.state() === 'listening') void startCaptureRef.current();
+        })();
+      }
+    });
+    return () => sub.remove();
+  }, [machine, runEffects, hold]);
+
   const toggle = useCallback(() => {
+    micPaused.current = false;
     if (machine.state() === 'idle') {
       // Warm the speech engine (neural model load) while the user is
       // still talking, so the first reply starts speaking immediately.

@@ -64,6 +64,26 @@ export function createBridgeSynthesizer(write: WriteAudioFile = writeCacheAudioF
     );
 }
 
+/** Does the Mac make the voice right now? One letter is the cheapest way to
+ *  know: the bridge answers even when the voice service behind it is off. */
+export async function bridgeVoiceWorks(): Promise<boolean> {
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), 5000);
+  try {
+    const res = await fetch(`${BRIDGE_URL}/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...bridgeHeaders() },
+      body: JSON.stringify({ text: 'a' }),
+      signal: giveUp.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** OpenAI TTS, called directly with the user's own key (no backend). */
 export function createOpenAiSynthesizer(write: WriteAudioFile = writeCacheAudioFile): Synthesize {
   return async (text, options) => {

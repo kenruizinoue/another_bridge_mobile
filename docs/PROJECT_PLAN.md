@@ -151,6 +151,11 @@ the bundle. After this pass:
 | 51 | Live words and voice interruption with any engine (1.26.0) | Built (2026-12-29), to be tried on the phone |
 | 52 | A turn ends by the words, not the loudness (1.26.1) | Built (2026-12-29), to be tried on the phone |
 | 53 | Subtitles that follow the voice (1.27.0) | Built (2026-12-29), to be tried on the phone |
+| 54 | Talk mode survives leaving the app and coming back (1.27.1) | Built (2026-12-29), to be tried on the phone |
+| 55 | Show the voice and engine really in use, honest downloads (1.28.0) | Built (2026-12-29), to be tried on the phone |
+| 56 | No gaps in the Neural voice (1.28.1) | Built (2026-12-29), to be tried on the phone |
+| 57 | Keep music (Spotify) playing in talk mode: a switch in Settings, off by default; share the audio session and lower the music while Ken or Claude talks; on the phone's speaker, no interrupting by voice, since lyrics count as words. Test wired, AirPods, speaker and car | Future idea (2026-12-29), not started |
+| 58 | Loading a Neural voice must not turn the mic off (1.28.2) | Built (2026-12-29), to be tried on the phone |
 
 ## Phase 1: no secrets, safe by default
 

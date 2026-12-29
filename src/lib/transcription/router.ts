@@ -1,4 +1,5 @@
 import { appleTranscriber } from './appleTranscriber';
+import { reportWriting } from '../voice/engineStatus';
 import { openaiTranscriber } from './openaiTranscriber';
 import { getTranscribePreference } from './preference';
 import type { TranscribeOptions, Transcriber, TranscriptionEngine } from './types';
@@ -19,6 +20,8 @@ function engineOrder(preferred: TranscriptionEngine): TranscriptionEngine[] {
 export type TranscriptionRouterDeps = {
   adapters: Record<TranscriptionEngine, Transcriber>;
   getPreference: () => Promise<TranscriptionEngine>;
+  /** Told which engine wrote the text. */
+  onUsed?: (used: TranscriptionEngine, chosen: TranscriptionEngine) => void;
 };
 
 /**
@@ -38,6 +41,7 @@ export function createTranscriptionRouter(deps: TranscriptionRouterDeps) {
         }
         const text = await adapter.transcribe(fileUri, options);
         if (text) {
+          deps.onUsed?.(engine, preferred);
           return { text, engine };
         }
       }
@@ -54,4 +58,5 @@ export const transcriptionRouter = createTranscriptionRouter({
     openai: openaiTranscriber,
   },
   getPreference: getTranscribePreference,
+  onUsed: reportWriting,
 });

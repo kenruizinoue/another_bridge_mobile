@@ -39,34 +39,63 @@ async function defaultEnsureCacheDir(): Promise<string> {
   return CACHE;
 }
 
-/** Word caps per segment: the FIRST segment stays tiny so the first WAV is
- *  ready almost immediately (time-to-first-audio is the felt latency); the
- *  producer buffer covers the bigger later segments. */
-export const FIRST_SEGMENT_MAX_WORDS = 8;
-export const SEGMENT_MAX_WORDS = 28;
+/** The engine cuts anything longer in the middle of a phrase. */
+export const SEGMENT_MAX_WORDS = 15;
+/** "Yes," alone is over before the next piece is ready. */
+export const SEGMENT_MIN_WORDS = 4;
 
-// Split at sentence AND clause boundaries, then merge greedily up to the
-// per-segment cap. Clause-level splitting exists so a long opening sentence
-// can still yield a short first segment; later segments merge clauses back
-// into near-sentences under the 28-word cap.
+const count = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+/** Pieces to make one by one: whole sentences where they fit, long ones cut
+ *  at a comma, very short ones joined to the next. */
 export function segmentize(text: string): string[] {
-  const parts = text.match(/[^.!?,;:]+[.!?,;:]+|[^.!?,;:]+$/g) ?? [text];
-  const segs: string[] = [];
-  let buf = '';
-  for (const p of parts) {
-    const s = p.trim();
-    if (!s) continue;
-    const cap = segs.length === 0 ? FIRST_SEGMENT_MAX_WORDS : SEGMENT_MAX_WORDS;
-    const merged = buf ? `${buf} ${s}` : s;
-    if (buf && merged.split(/\s+/).length > cap) {
-      segs.push(buf);
-      buf = s;
-    } else {
-      buf = merged;
-    }
+  const sentences = text.match(/[^.!?]+(?:[.!?]+(?=\s|$)|[.!?]+|$)/g) ?? [text];
+  const parts: string[] = [];
+  let sentence = '';
+  for (const piece of sentences) {
+    sentence += piece;
+    // "3.5" and "app.json" have no space after the point: not an end.
+    const next = text[text.indexOf(sentence) + sentence.length];
+    if (next !== undefined && !/\s/.test(next)) continue;
+    const whole = sentence.trim();
+    sentence = '';
+    if (!whole) continue;
+    if (count(whole) <= SEGMENT_MAX_WORDS) parts.push(whole);
+    else parts.push(...joined(whole.split(/(?<=[,;:])\s+/)));
   }
-  if (buf) segs.push(buf);
-  return segs;
+  if (sentence.trim()) parts.push(sentence.trim());
+  return joined(parts, SEGMENT_MIN_WORDS);
+}
+
+/** Join neighbours up to the limit; with `below`, only pieces shorter than
+ *  that are joined. */
+function joined(parts: string[], below = Infinity): string[] {
+  const out: string[] = [];
+  for (const part of parts) {
+    const last = out[out.length - 1];
+    const small = last !== undefined && (count(last) < below || count(part) < below);
+    if (small && count(last) + count(part) <= SEGMENT_MAX_WORDS) out[out.length - 1] = `${last} ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
+/** Speech runs at about this pace; the fast side, to be safe. */
+const SPOKEN_MS_PER_CHAR = 58;
+const SAFETY = 1.25;
+
+/** Can it start now and never run out? `ready` pieces are made, the next one
+ *  has been in the making for `elapsedMs`. */
+export function canStart(lengths: number[], ready: number, makeMsPerChar: number, elapsedMs: number): boolean {
+  if (ready === 0) return false;
+  let made = -elapsedMs;
+  let played = lengths.slice(0, ready).reduce((n, l) => n + l * SPOKEN_MS_PER_CHAR, 0);
+  for (let i = ready; i < lengths.length; i += 1) {
+    made += lengths[i] * makeMsPerChar * SAFETY;
+    if (made > played) return false;
+    played += lengths[i] * SPOKEN_MS_PER_CHAR;
+  }
+  return true;
 }
 
 export function createNeuralSpeaker(deps: NeuralSpeakerDeps = {}): Speaker {
@@ -124,19 +153,29 @@ export function createNeuralSpeaker(deps: NeuralSpeakerDeps = {}): Speaker {
 
         const segs = segmentize(text);
         const ready: (string | undefined)[] = new Array(segs.length);
+        const lengths = segs.map((x) => x.length);
         let genError = false;
+        let made = 0; // pieces ready, and what they took
+        let madeChars = 0;
+        let madeMs = 0;
+        let makingSince = Date.now();
 
         // Producer: synthesize every segment to its own WAV, running
         // ahead of playback (generateAndSave runs off-thread natively).
         const producer = (async () => {
           for (let i = 0; i < segs.length; i += 1) {
             if (stopFlag) return;
+            makingSince = Date.now();
             try {
               const path = await tts.generateAndSave(
                 segs[i],
                 `${toPath(cache)}r${runId}-${i}.wav`,
                 'wav',
               );
+              madeMs += Date.now() - makingSince;
+              madeChars += lengths[i];
+              made = i + 1;
+              makingSince = Date.now();
               ready[i] = toUri(path);
             } catch {
               genError = true;
@@ -144,6 +183,16 @@ export function createNeuralSpeaker(deps: NeuralSpeakerDeps = {}): Speaker {
             }
           }
         })();
+
+        // Once it talks it must not stop halfway, so it starts when what is
+        // left will be made in time.
+        while (
+          !stopFlag &&
+          !genError &&
+          !canStart(lengths, made, madeMs / Math.max(1, madeChars), Date.now() - makingSince)
+        ) {
+          await sleep(40);
+        }
 
         // Consumer: play buffered segments in order.
         let started = false;

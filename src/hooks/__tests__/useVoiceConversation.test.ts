@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { act, renderHook } from '@testing-library/react-native';
 import { useAudioRecorder } from 'expo-audio';
 import type { LiveHandlers, StartLive } from '../../lib/transcription/liveCapture';
@@ -755,5 +756,112 @@ describe('interrupting by voice (1.24.0)', () => {
     const { hook, mics } = await working(false);
     expect(mics).toHaveLength(1);
     expect(hook.result.current.watching).toBe(false);
+  });
+});
+
+describe('leaving the app and coming back (1.27.1)', () => {
+  const tick = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+  let go: (next: string) => Promise<void>;
+  let spy: jest.SpyInstance;
+  beforeEach(() => {
+    const all: ((s: string) => void)[] = [];
+    spy = jest.spyOn(AppState, 'addEventListener').mockImplementation(((_e: string, f: (s: string) => void) => {
+      all.push(f);
+      return { remove: () => all.splice(all.indexOf(f), 1) };
+    }) as never);
+    go = async (next) => {
+      await act(async () => [...all].forEach((f) => f(next)));
+      await tick(0);
+    };
+  });
+  afterEach(() => spy.mockRestore());
+
+  function mics(refuse = false) {
+    const all: { on: LiveHandlers; over: boolean; abort: jest.Mock }[] = [];
+    const start = jest.fn(async (_l: string, on: LiveHandlers, o?: { overVoice?: boolean }) => {
+      if (refuse) throw new Error('no');
+      const mic = { on, over: !!o?.overVoice, abort: jest.fn(async () => {}) };
+      all.push(mic);
+      return { level: () => -20, stop: async () => ({ text: 'hello live', uri: null }), abort: mic.abort };
+    });
+    return { all, start, live: { available: async () => true, start: start as StartLive } };
+  }
+  async function listening() {
+    const m = mics();
+    const s = await setup({ live: m.live, bargeIn: true });
+    await act(async () => s.hook.result.current.toggle());
+    await tick(0);
+    return { ...s, m };
+  }
+
+  it('his turn waits: the mic closes, and opens again with the chime', async () => {
+    const { hook, m, cue, queue, onError } = await listening();
+    await go('background');
+    expect(m.all[0].abort).toHaveBeenCalled();
+    queue.push('no-speech-timeout');
+    await tick(30_000);
+    expect(m.all).toHaveLength(1);
+    cue.mockClear();
+    await go('active');
+    expect(m.all).toHaveLength(2);
+    expect(cue).toHaveBeenCalledWith('listen');
+    expect(hook.result.current.state).toBe('listening');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('a notification or the Control Center changes nothing', async () => {
+    const { m } = await listening();
+    await go('inactive');
+    await go('active');
+    expect(m.all).toHaveLength(1);
+    expect(m.all[0].abort).not.toHaveBeenCalled();
+  });
+
+  it('what he had said goes out', async () => {
+    const { m, onSend } = await listening();
+    await act(async () => m.all[0].on.onText('hello live'));
+    await go('background');
+    expect(onSend).toHaveBeenCalledWith('hello live', 'new');
+  });
+
+  it('while away the reply is read, nothing listens, and his turn waits for him', async () => {
+    const { hook, m, speaker, onError } = await listening();
+    await act(async () => m.all[0].on.onText('hello live'));
+    await tick(2700);
+    expect(m.all.map((x) => x.over)).toEqual([false, true]);
+    await go('background');
+    expect(m.all[1].abort).toHaveBeenCalled();
+    await act(async () => hook.result.current.notifyReply('All done.'));
+    await tick(0);
+    expect(speaker.speak).toHaveBeenCalled();
+    await act(async () => speaker.resolveSpeak('done'));
+    await tick(0);
+    expect(hook.result.current.state).toBe('listening');
+    expect(m.all).toHaveLength(2);
+    await go('active');
+    expect(m.all.map((x) => x.over)).toEqual([false, true, false]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('leaving while the mic is opening does not end talk mode', async () => {
+    const s = await setup({ live: { available: async () => false, start: jest.fn() } });
+    s.recorder.prepareToRecordAsync.mockRejectedValue(new Error('not allowed'));
+    await act(async () => s.hook.result.current.toggle());
+    await tick(0);
+    await go('background');
+    await tick(3000);
+    expect(s.onError).not.toHaveBeenCalled();
+    s.recorder.prepareToRecordAsync.mockResolvedValue(undefined);
+    await go('active');
+    expect(s.hook.result.current.state).toBe('listening');
+    expect(s.recorder.record).toHaveBeenCalledTimes(1);
+  });
+
+  it('out of talk mode, coming back opens nothing', async () => {
+    const { hook, m } = await listening();
+    await act(async () => hook.result.current.toggle());
+    await go('background');
+    await go('active');
+    expect(m.all).toHaveLength(1);
   });
 });

@@ -37,7 +37,7 @@ export function getVoicePaths(voiceId: string): {
 }
 
 export async function isVoiceReady(voiceId: string): Promise<boolean> {
-  if ((await AsyncStorage.getItem(readyKey(voiceId))) !== '1') return false;
+  // A download arrives in one move, so a file that is there is complete.
   const v = getVoice(voiceId);
   const onnx = await FileSystem.getInfoAsync(onnxPath(v));
   const tokens = await FileSystem.getInfoAsync(tokensPath(v));
@@ -95,7 +95,7 @@ export async function downloadVoice(
       },
     );
     const res = await dl.downloadAsync();
-    if (!res) throw new Error('download returned no result');
+    if (res?.status !== 200) throw new Error('download failed');
     await AsyncStorage.setItem(readyKey(voiceId), '1');
     onProgress?.(1);
     return true;

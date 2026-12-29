@@ -1,6 +1,7 @@
 // Routes speech to the preferred engine with fallback to the on-device
 // voice, mirroring the transcription router: a remote engine that errors
 // never leaves the conversation silent.
+import { reportVoice } from '../voice/engineStatus';
 import { expoSpeaker } from './expoSpeaker';
 import { expoFilePlayer } from './filePlayer';
 import { createNeuralSpeaker } from './neuralSpeaker';
@@ -12,6 +13,8 @@ import type { SpeakOptions, Speaker, SpeakResult } from './types';
 export type SpeechRouterDeps = {
   engines: Record<SpeechEngine, Speaker>;
   getPreference: () => Promise<SpeechEngine>;
+  /** Told which engine spoke. */
+  onUsed?: (used: SpeechEngine, chosen: SpeechEngine) => void;
 };
 
 export function createSpeechRouter(deps: SpeechRouterDeps): Speaker {
@@ -24,6 +27,8 @@ export function createSpeechRouter(deps: SpeechRouterDeps): Speaker {
       for (const engine of order) {
         const speaker = deps.engines[engine];
         active = speaker;
+        // Known before it speaks: the last one has nothing to fall back to.
+        if (engine !== preferred) deps.onUsed?.(engine, preferred);
         const result = await speaker.speak(text, options);
         if (result !== 'error') return result;
       }
@@ -50,4 +55,5 @@ export const speechRouter: Speaker = createSpeechRouter({
     openai: createRemoteSpeaker(createOpenAiSynthesizer(), expoFilePlayer),
   },
   getPreference: getSpeechEngine,
+  onUsed: reportVoice,
 });

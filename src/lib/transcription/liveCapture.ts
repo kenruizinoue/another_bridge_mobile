@@ -9,7 +9,7 @@ import {
 } from 'expo-speech-recognition';
 import { ensureApplePermission } from './appleTranscriber';
 import { createLiveText } from './liveText';
-import { getTranscribePreference } from './preference';
+import { checkWriting } from '../voice/engineStatus';
 
 /** The mic has to be open within this long. */
 export const START_WAIT_MS = 2500;
@@ -45,8 +45,9 @@ export async function liveAvailable(): Promise<boolean> {
   }
 }
 
-/** Are the live words what gets sent? */
-export const liveIsFinal = async () => (await getTranscribePreference()) === 'apple';
+/** Are the live words what gets sent? Also when the chosen engine can't run:
+ *  Apple would only write the same again. */
+export const liveIsFinal = async () => (await checkWriting()).name === 'Apple';
 
 /** The library sends -2..10 for -60..0 dBFS. */
 export const dbFromVolume = (value: number) => (value + 2) * 5 - 60;

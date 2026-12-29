@@ -1,4 +1,4 @@
-import { createNeuralSpeaker, segmentize } from '../neuralSpeaker';
+import { canStart, createNeuralSpeaker, segmentize } from '../neuralSpeaker';
 import type { PlayHandle } from '../remoteSpeaker';
 
 function fakeTts() {
@@ -101,13 +101,52 @@ it('blank text is done without engine work', async () => {
   expect(tts.initialize).not.toHaveBeenCalled();
 });
 
-it('the first segment stays short so first audio is fast', () => {
-  const segs = segmentize(
-    'Alright, I finished the refactor you asked for, updated the tests, and everything is green now. ' +
-      'The details of the change are on screen for you to review whenever you want.',
+it('cuts where a person would breathe, and never leaves a scrap alone', () => {
+  expect(
+    segmentize(
+      'Yes, that line is exactly the place to look. It means Whisper is writing your words and Ryan is the voice you hear. Sure. It is 3.5 seconds.',
+    ),
+  ).toEqual([
+    'Yes, that line is exactly the place to look.',
+    'It means Whisper is writing your words and Ryan is the voice you hear. Sure.',
+    'It is 3.5 seconds.',
+  ]);
+  const long = segmentize(
+    'You download one in the settings of your iPhone, and it only takes up some storage there, so there is nothing to pay.',
   );
-  expect(segs[0].split(/\s+/).length).toBeLessThanOrEqual(8);
-  expect(segs.length).toBeGreaterThan(1);
+  expect(long).toEqual([
+    'You download one in the settings of your iPhone,',
+    'and it only takes up some storage there, so there is nothing to pay.',
+  ]);
+});
+
+it('starts only when the voice will not run out halfway', () => {
+  expect(canStart([40, 80], 0, 10, 0)).toBe(false);
+  expect(canStart([40, 80], 1, 10, 0)).toBe(true); // made fast: start at once
+  expect(canStart([4, 200], 1, 30, 0)).toBe(false); // "Yes," and then a gap
+  expect(canStart([4, 200], 1, 30, 7400)).toBe(true); // nearly made
+  expect(canStart([40, 80, 80], 1, 70, 0)).toBe(false); // slower than speech
+  expect(canStart([40, 80, 80], 3, 70, 0)).toBe(true); // all made
+});
+
+it('with a slow engine there is no gap once it talks', async () => {
+  const at: number[] = [];
+  const tts = fakeTts();
+  tts.generateAndSave.mockImplementation(async (text: string, path: string) => {
+    await new Promise((r) => setTimeout(r, text.length * 4));
+    at.push(Date.now());
+    return path;
+  });
+  const started: number[] = [];
+  const play = jest.fn((_uri: string, onFinish: (r: 'done' | 'stopped' | 'error') => void) => {
+    started.push(Date.now());
+    setTimeout(() => onFinish('done'), 5);
+    return { stop: jest.fn() } as PlayHandle;
+  });
+  // 4 ms a letter is far faster than speech, so it starts after the first.
+  expect(await speaker({ tts, play }).speak('This is the first sentence here. And this is the second one.')).toBe('done');
+  expect(play).toHaveBeenCalledTimes(2);
+  expect(started[0]).toBeLessThan(at[1]);
 });
 
 it('prewarm loads the engine once and speak skips re-init', async () => {

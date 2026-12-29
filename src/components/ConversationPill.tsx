@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ConversationState } from '../lib/voice/conversationMachine';
+import type { EngineStatus } from '../lib/voice/engineStatus';
 import { captionPage } from '../lib/voice/captionPage';
 import { colors, font, mono, space } from '../theme';
 import GlassIconButton from './GlassIconButton';
@@ -116,6 +117,7 @@ export default function ConversationPill({
   onSendNow,
   adding = false,
   watching = false,
+  engines = null,
   onAddMore,
   onStopWork,
   onDropAdding,
@@ -136,6 +138,7 @@ export default function ConversationPill({
   // or it stops for this (1.24.0)
   adding?: false | 'extra' | 'instead';
   watching?: boolean; // the mic is open, so talking interrupts
+  engines?: EngineStatus | null; // what really speaks and writes (1.28.0)
   onAddMore?: () => void;
   onStopWork?: () => void;
   onDropAdding?: () => void;
@@ -265,8 +268,26 @@ export default function ConversationPill({
             <BigButton id="conversation-cut" icon="mic" text="Interrupt" label="Cut the voice and talk" color={colors.user} onPress={onInterrupt} />
           </View>
         ) : null}
+        {engines ? <InUseLine {...engines} /> : null}
       </Pressable>
     </View>
+  );
+}
+
+// Small when all is as chosen; says so when it isn't.
+function InUseLine({ voice, writing }: EngineStatus) {
+  const problems = [
+    writing.problem && `${writing.problem}, so ${writing.name} writes your words.`,
+    voice.problem && `${voice.problem}, so you hear ${voice.name}.`,
+  ].filter(Boolean);
+  return problems.length ? (
+    <Text style={styles.problem} testID="talk-engines">
+      {problems.join(' ')}
+    </Text>
+  ) : (
+    <Text style={styles.hint} numberOfLines={1} testID="talk-engines">
+      {writing.name} writes, {voice.name} speaks
+    </Text>
   );
 }
 
@@ -334,6 +355,7 @@ const styles = StyleSheet.create({
   wordNow: { color: colors.bg, backgroundColor: colors.talk },
   said: { color: colors.textBody, fontSize: font.body, fontFamily: mono },
   hint: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
+  problem: { color: '#e0b34d', fontSize: font.tiny, fontFamily: mono },
   bars: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 24 },
   bar: { width: 5, borderRadius: 3 },
   track: { height: 3, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden' },

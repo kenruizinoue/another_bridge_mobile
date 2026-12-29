@@ -125,3 +125,11 @@ it('the subtitle points at the word being said', async () => {
   expect(screen.getByTestId('talk-word')).toHaveTextContent('build');
   expect(screen.getByTestId('talk-caption')).toHaveTextContent('The build is done.');
 });
+
+it('says which engines are in use, and why when they are not the chosen ones', async () => {
+  const fine = { voice: { name: 'Ryan', problem: null }, writing: { name: 'Whisper', problem: null } };
+  const { rerender } = await render(pill({ engines: fine }));
+  expect(screen.getByTestId('talk-engines')).toHaveTextContent('Whisper writes, Ryan speaks');
+  await rerender(pill({ engines: { ...fine, writing: { name: 'Apple', problem: "Whisper isn't downloaded" } } }));
+  expect(screen.getByTestId('talk-engines')).toHaveTextContent("Whisper isn't downloaded, so Apple writes your words.");
+});

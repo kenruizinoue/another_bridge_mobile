@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { getOpenAiApiKey } from '../lib/env';
 import { downloadVoice, isVoiceReady } from '../lib/speech/neural/neuralModel';
 import { NEURAL_VOICES } from '../lib/speech/neural/voices';
@@ -22,6 +22,8 @@ import {
   setTranscribePreference,
   setVoiceLanguage,
 } from '../lib/transcription/preference';
+import { download, useDownloads, voiceDownload, WHISPER_DOWNLOAD } from '../lib/downloads';
+import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import { chooseVoice, LEVEL_NAME, refreshVoices, voiceFor, voicesFor } from '../lib/speech/appleVoices';
 import { expoSpeaker } from '../lib/speech/expoSpeaker';
 import { getBargeInEnabled, setBargeInEnabled } from '../lib/voice/preference';
@@ -57,6 +59,8 @@ const SPEECH_TABS: { key: SpeechEngine; label: string; icon: IoniconName }[] = [
 // Settings sheet opened from the session list header. Today it holds the
 // voice transcription engine choice (same three tabs as another_interviewer)
 // and the app version. Selecting Whisper kicks the one-time model download.
+const DOWNLOAD_NOTE = 'You can use another app meanwhile. Closing or updating this one stops the download.';
+
 export default function SettingsSheet({
   visible,
   onClose,
@@ -67,14 +71,13 @@ export default function SettingsSheet({
   const [engine, setEngine] = useState<TranscriptionEngine>('apple');
   const [language, setLanguage] = useState<VoiceLanguage>('en-US');
   const [modelState, setModelState] = useState<WhisperModelState>('unknown');
-  const [progress, setProgress] = useState(0);
+  const downloads = useDownloads();
+  const inUse = useEngineStatus();
   const [speechEngine, setSpeechEngineState] = useState<SpeechEngine>('device');
   const [, setVoicesRead] = useState(0); // the list lives in appleVoices
   const [bargeIn, setBargeIn] = useState(true);
   const [neuralVoice, setNeuralVoice] = useState<string>('lessac-high');
   const [neuralReady, setNeuralReady] = useState<Record<string, boolean>>({});
-  const [neuralDownloading, setNeuralDownloading] = useState<string | null>(null);
-  const [neuralProgress, setNeuralProgress] = useState(0);
   const [openAiVoice, setOpenAiVoiceState] = useState<OpenAiVoice>('alloy');
 
   const refreshNeuralReady = useCallback(async () => {
@@ -95,6 +98,7 @@ export default function SettingsSheet({
     void getNeuralVoiceId().then(setNeuralVoice);
     void getOpenAiVoice().then(setOpenAiVoiceState);
     void refreshNeuralReady();
+    void refreshEngines();
   }, [visible, refreshNeuralReady]);
 
   // Select a neural voice; kick its one-time download when missing.
@@ -103,21 +107,19 @@ export default function SettingsSheet({
       setNeuralVoice(id);
       await setNeuralVoiceId(id);
       if (!(await isVoiceReady(id))) {
-        setNeuralDownloading(id);
-        setNeuralProgress(0);
-        await downloadVoice(id, setNeuralProgress);
-        setNeuralDownloading(null);
+        void refreshEngines();
+        await download(voiceDownload(id), (onProgress) => downloadVoice(id, onProgress));
         await refreshNeuralReady();
       }
+      await refreshEngines();
     },
     [refreshNeuralReady],
   );
 
   const downloadModel = useCallback(async () => {
-    setProgress(0);
-    setModelState('downloading');
-    await whisperModel.ensureReady(setProgress);
+    await download(WHISPER_DOWNLOAD, (onProgress) => whisperModel.ensureReady(onProgress));
     setModelState(whisperModel.getState());
+    await refreshEngines();
   }, []);
 
   const select = useCallback(
@@ -129,10 +131,12 @@ export default function SettingsSheet({
       } else {
         setModelState(whisperModel.getState());
       }
+      void refreshEngines();
     },
     [downloadModel],
   );
 
+  const whisperJob = downloads[WHISPER_DOWNLOAD];
   const hasKey = getOpenAiApiKey() !== null;
   const description =
     engine === 'apple'
@@ -151,6 +155,7 @@ export default function SettingsSheet({
             <GlassIconButton name="close" onPress={onClose} size={34} testID="settings-close" />
           </View>
 
+          <ScrollView showsVerticalScrollIndicator={false}>
           <Text style={styles.sectionLabel}>voice transcription</Text>
           <View style={styles.tabs}>
             {TABS.map((tab) => {
@@ -188,27 +193,30 @@ export default function SettingsSheet({
           ) : null}
 
           {engine === 'whisper' ? (
-            modelState === 'ready' ? (
-              <Text style={styles.modelReady}>✓ model downloaded</Text>
-            ) : modelState === 'downloading' ? (
+            whisperJob?.state === 'running' ? (
               <View style={styles.progressBlock}>
                 <View style={styles.progressTrack}>
                   <View
-                    style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]}
+                    style={[styles.progressFill, { width: `${Math.round(whisperJob.fraction * 100)}%` }]}
                   />
                 </View>
                 <Text style={styles.progressText}>
-                  downloading model… {Math.round(progress * 100)}%
+                  downloading model… {Math.round(whisperJob.fraction * 100)}%
                 </Text>
                 <Text style={styles.downloadWarning} testID="download-warning">
-                  Keep the app open — leaving it cancels the download.
+                  {DOWNLOAD_NOTE}
                 </Text>
               </View>
-            ) : modelState === 'error' ? (
+            ) : modelState === 'ready' ? (
+              <Text style={styles.modelReady}>✓ model downloaded</Text>
+            ) : (
               <Pressable onPress={() => void downloadModel()} testID="whisper-retry">
-                <Text style={styles.modelError}>download failed — tap to retry</Text>
+                <Text style={styles.modelError}>
+                  {whisperJob ? 'The download failed' : 'Not downloaded'}, so Apple writes the text. Tap to
+                  download it ({WHISPER_MODEL_SIZE_MB}MB).
+                </Text>
               </Pressable>
-            ) : null
+            )
           ) : null}
 
           <Text style={styles.sectionLabel}>language</Text>
@@ -246,7 +254,7 @@ export default function SettingsSheet({
                   testID={`speech-${tab.key}`}
                   onPress={() => {
                     setSpeechEngineState(tab.key);
-                    void setSpeechEngine(tab.key);
+                    void setSpeechEngine(tab.key).then(refreshEngines);
                   }}
                   style={[styles.tab, active && styles.tabActive]}
                 >
@@ -272,6 +280,15 @@ export default function SettingsSheet({
                   : 'OpenAI TTS with your key; falls back to the device voice on failure.'}
           </Text>
 
+          {inUse?.voice.problem ? (
+            <View style={styles.keyWarning} testID="voice-problem">
+              <Ionicons name="warning" size={15} color="#e0b34d" />
+              <Text style={styles.keyWarningText}>
+                {inUse.voice.problem}, so you hear {inUse.voice.name}.
+              </Text>
+            </View>
+          ) : null}
+
           {speechEngine === 'device' ? (
             <View style={styles.voiceList}>
               {voicesFor(language).map((v) => {
@@ -281,7 +298,7 @@ export default function SettingsSheet({
                     key={v.id}
                     testID={`apple-voice-${v.id}`}
                     onPress={() => {
-                      void chooseVoice(v);
+                      void chooseVoice(v).then(refreshEngines);
                       setVoicesRead((n) => n + 1);
                       expoSpeaker.stop();
                       void expoSpeaker.speak(
@@ -317,7 +334,7 @@ export default function SettingsSheet({
             <View style={styles.voiceList}>
               {NEURAL_VOICES.map((v) => {
                 const active = v.id === neuralVoice;
-                const downloading = neuralDownloading === v.id;
+                const job = downloads[voiceDownload(v.id)];
                 return (
                   <Pressable
                     key={v.id}
@@ -334,18 +351,20 @@ export default function SettingsSheet({
                       {v.label}
                     </Text>
                     <Text style={styles.voiceMeta}>
-                      {downloading
-                        ? `${Math.round(neuralProgress * 100)}%`
+                      {job?.state === 'running'
+                        ? `${Math.round(job.fraction * 100)}%`
                         : neuralReady[v.id]
                           ? '✓'
-                          : `${v.sizeMB}MB`}
+                          : job
+                            ? 'failed, tap to retry'
+                            : `${v.sizeMB}MB`}
                     </Text>
                   </Pressable>
                 );
               })}
-              {neuralDownloading ? (
+              {NEURAL_VOICES.some((v) => downloads[voiceDownload(v.id)]?.state === 'running') ? (
                 <Text style={styles.downloadWarning}>
-                  Keep the app open — leaving it cancels the download.
+                  {DOWNLOAD_NOTE}
                 </Text>
               ) : null}
             </View>
@@ -397,6 +416,7 @@ export default function SettingsSheet({
           <Text style={styles.version} testID="settings-version">
             another_bridge_mobile v{Constants.expoConfig?.version ?? '?'}
           </Text>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -413,6 +433,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     padding: space.xl,
     paddingBottom: 34,
+    maxHeight: '88%', // the voice list can be long
   },
   panelHeader: { flexDirection: 'row', alignItems: 'center' },
   title: { color: colors.textPrimary, fontSize: font.h2, fontWeight: '700' },
