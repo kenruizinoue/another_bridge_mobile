@@ -9,6 +9,7 @@ function pill(overrides: Partial<Parameters<typeof ConversationPill>[0]> = {}) {
       state="listening"
       transcript={null}
       onCancel={noop}
+      onSendNow={noop}
       onInterrupt={noop}
       onExit={noop}
       {...overrides}
@@ -73,4 +74,20 @@ it('exit button fires onExit', async () => {
   await render(pill({ state: 'waitingReply', onExit }));
   fireEvent.press(screen.getByTestId('conversation-exit'));
   expect(onExit).toHaveBeenCalled();
+});
+
+it('shows the newest words while Ken talks', async () => {
+  await render(pill({ state: 'listening', heard: `start ${'word '.repeat(40)}the end` }));
+  expect(screen.getByTestId('talk-heard')).toHaveTextContent(/^….*the end$/);
+});
+
+it('Send is there while Ken talks and during the countdown, not after', async () => {
+  const onSendNow = jest.fn();
+  const { rerender } = await render(pill({ state: 'listening', onSendNow }));
+  await fireEvent.press(screen.getByTestId('conversation-send'));
+  await rerender(pill({ state: 'confirming', transcript: 'hi', onSendNow }));
+  await fireEvent.press(screen.getByTestId('conversation-send'));
+  expect(onSendNow).toHaveBeenCalledTimes(2);
+  await rerender(pill({ state: 'waitingReply', onSendNow }));
+  expect(screen.queryByTestId('conversation-send')).toBeNull();
 });

@@ -10,7 +10,7 @@ function available(): boolean {
   return Platform.OS === 'ios' && !!ExpoSpeechRecognitionModule;
 }
 
-async function ensurePermission(): Promise<boolean> {
+export async function ensureApplePermission(): Promise<boolean> {
   try {
     const current = await ExpoSpeechRecognitionModule.getPermissionsAsync();
     if (current.granted) return true;
@@ -36,7 +36,7 @@ export const appleTranscriber: Transcriber = {
 
   async transcribe(fileUri: string, options?: TranscribeOptions): Promise<string | null> {
     if (!available() || !fileUri) return null;
-    if (!(await ensurePermission())) return null;
+    if (!(await ensureApplePermission())) return null;
 
     const lang = options?.language ?? 'en-US';
 

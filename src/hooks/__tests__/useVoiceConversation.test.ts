@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { useAudioRecorder } from 'expo-audio';
+import type { LiveHandlers, StartLive } from '../../lib/transcription/liveCapture';
 import type { Speaker } from '../../lib/speech/types';
 import useVoiceConversation from '../useVoiceConversation';
 
@@ -56,9 +57,11 @@ async function flush() {
 async function setup({
   transcribeText = 'hello there',
   bargeIn = false,
+  live,
 }: {
   transcribeText?: string | null;
   bargeIn?: boolean;
+  live?: { available: () => Promise<boolean>; start: StartLive };
 } = {}) {
   const recorder = fakeRecorder();
   (useAudioRecorder as jest.Mock).mockReturnValue(recorder);
@@ -83,6 +86,7 @@ async function setup({
         cue,
         keepAwake,
         hold,
+        live: live ?? { available: async () => false, start: jest.fn() },
       },
     ),
   );
@@ -471,4 +475,109 @@ it('the mic level shows while listening', async () => {
     jest.advanceTimersByTime(100);
   });
   expect(hook.result.current.level).toBeGreaterThan(0.8); // fake meter reads -20 dB
+});
+
+describe('words written while Ken talks', () => {
+  function fakeLive(result: { text: string; uri: string | null } = { text: 'hello live', uri: 'file://live.wav' }) {
+    const on: { now?: LiveHandlers } = {};
+    const capture = {
+      level: jest.fn(() => -10),
+      stop: jest.fn(async () => result),
+      abort: jest.fn(async () => {}),
+    };
+    const start = jest.fn(async (_lang: string, handlers: LiveHandlers) => {
+      on.now = handlers;
+      return capture;
+    });
+    return { on, capture, start, live: { available: async () => true, start: start as StartLive } };
+  }
+  const tick = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+
+  it('shows them, and sends at the end with no countdown', async () => {
+    const f = fakeLive();
+    const { hook, queue, recorder, onSend, transcribe } = await setup({ live: f.live });
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    expect(recorder.record).not.toHaveBeenCalled();
+    await act(async () => f.on.now?.onText('hello'));
+    expect(hook.result.current.heard).toBe('hello');
+    queue.push('end-of-speech');
+    await tick(100);
+    expect(onSend).toHaveBeenCalledWith('hello live');
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(hook.result.current.state).toBe('waitingReply');
+  });
+
+  it('a turn it could not write down uses its recording, with the countdown', async () => {
+    const f = fakeLive({ text: '', uri: 'file://live.wav' });
+    const { hook, queue, onSend, transcribe } = await setup({ live: f.live });
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    queue.push('end-of-speech');
+    await tick(100);
+    expect(transcribe).toHaveBeenCalledWith('file://live.wav', { language: 'en-US' });
+    expect(hook.result.current.state).toBe('confirming');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('when it does not start, the recorder does the whole talk', async () => {
+    const f = fakeLive();
+    f.start.mockRejectedValue(new Error('no'));
+    const { hook, recorder, onError, queue } = await setup({ live: f.live });
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    expect(recorder.record).toHaveBeenCalledTimes(1);
+    queue.push('no-speech-timeout');
+    await tick(100);
+    expect(recorder.record).toHaveBeenCalledTimes(2);
+    expect(f.start).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('when it dies right away, the recorder takes over', async () => {
+    const f = fakeLive();
+    const { hook, recorder } = await setup({ live: f.live });
+    await act(async () => hook.result.current.toggle());
+    await tick(200);
+    await act(async () => f.on.now?.onEnded('service-not-allowed'));
+    await tick(0);
+    expect(recorder.record).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.state).toBe('listening');
+  });
+
+  it('leaving talk mode drops it and sends nothing', async () => {
+    const f = fakeLive();
+    const { hook, onSend } = await setup({ live: f.live });
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    await act(async () => hook.result.current.toggle());
+    await tick(100);
+    expect(f.capture.abort).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('Send now does not wait for the silence, and only counts once', async () => {
+    const f = fakeLive();
+    const { hook, onSend } = await setup({ live: f.live });
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    await act(async () => hook.result.current.sendNow());
+    await act(async () => hook.result.current.sendNow());
+    await tick(0);
+    expect(f.capture.stop).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls).toEqual([['hello live']]);
+  });
+});
+
+it('Send now skips the countdown', async () => {
+  const { hook, queue, onSend } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  queue.push('end-of-speech');
+  await act(async () => jest.advanceTimersByTime(100));
+  await flush();
+  expect(hook.result.current.state).toBe('confirming');
+  await act(async () => hook.result.current.sendNow());
+  await act(async () => jest.advanceTimersByTime(3000));
+  expect(onSend.mock.calls).toEqual([['hello there']]);
 });

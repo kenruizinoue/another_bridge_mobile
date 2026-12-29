@@ -44,6 +44,9 @@ function clock(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+// The newest words matter most: about three lines of them.
+const HEARD_SHOWN = 90;
+
 // Five bars that follow the mic level while it's Ken's turn.
 const BAR_SHAPE = [0.45, 0.75, 1, 0.75, 0.45];
 function LevelBars({ level, color }: { level: number; color: string }) {
@@ -102,21 +105,25 @@ function useElapsed(running: boolean): number {
 export default function ConversationPill({
   state,
   transcript,
+  heard = '',
   level = 0,
   caption = null,
   wait = { queued: false, activity: null },
   confirmMs = 2000,
   onCancel,
+  onSendNow,
   onInterrupt,
   onExit,
 }: {
   state: ConversationState;
   transcript: string | null;
+  heard?: string; // his words so far, while he talks (1.20.0)
   level?: number;
   caption?: string | null;
   wait?: TalkWait;
   confirmMs?: number;
   onCancel: () => void;
+  onSendNow: () => void; // send what he said so far, without the wait (1.21.0)
   onInterrupt: () => void;
   onExit: () => void;
 }) {
@@ -127,8 +134,19 @@ export default function ConversationPill({
   const tappable = state === 'speaking' || state === 'waitingReply';
 
   let detail: React.ReactNode = null;
-  if (state === 'listening') detail = <LevelBars level={level} color={v.color} />;
-  else if (state === 'confirming' && transcript) {
+  if (state === 'listening') {
+    detail = (
+      <>
+        <LevelBars level={level} color={v.color} />
+        {heard ? (
+          <Text style={styles.said} numberOfLines={3} testID="talk-heard">
+            {heard.length > HEARD_SHOWN ? `…${heard.slice(-HEARD_SHOWN)}` : heard}
+          </Text>
+        ) : null}
+      </>
+    );
+  }
+  if (state === 'confirming' && transcript) {
     detail = (
       <>
         <Text style={styles.said} numberOfLines={3} testID="conversation-transcript">
@@ -192,6 +210,18 @@ export default function ConversationPill({
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
           ) : null}
+          {state === 'listening' || state === 'confirming' ? (
+            <Pressable
+              testID="conversation-send"
+              accessibilityRole="button"
+              accessibilityLabel="Send now"
+              onPress={onSendNow}
+              hitSlop={10}
+              style={({ pressed }) => [styles.send, { backgroundColor: v.color }, pressed && styles.pressed]}
+            >
+              <Ionicons name="arrow-up" size={28} color={colors.bg} />
+            </Pressable>
+          ) : null}
         </View>
       </Pressable>
     </View>
@@ -239,5 +269,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
+  // Big on purpose: found without looking.
+  send: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.6 },
   cancelText: { color: colors.error, fontSize: font.small, fontFamily: mono },
 });

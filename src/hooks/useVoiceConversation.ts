@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { speechRouter } from '../lib/speech/router';
 import type { Speaker } from '../lib/speech/types';
 import { getVoiceLanguage } from '../lib/transcription/preference';
+import { liveAvailable, startLive, type LiveCapture, type StartLive } from '../lib/transcription/liveCapture';
 import { configureTalkAudioSession, WAV_16K_MONO_METERED } from '../lib/transcription/recording';
 import { transcriptionRouter } from '../lib/transcription/router';
 import type { TranscribeOptions } from '../lib/transcription/types';
@@ -28,6 +29,15 @@ export const WORKING_CUE_MS = 12_000;
 
 /** The room is measured this long after the mic opens (ticket 38). */
 export const CALIBRATE_MS = 450;
+
+/** Ken thinks while he talks: this much silence ends his turn (1.21.0; 1.2 s
+ *  cut him off mid-thought). The Send button ends it at once. */
+export const END_SILENCE_MS = 2500;
+
+/** The live mic reports peaks, which run higher than the recorder's average. */
+const LIVE_SPEECH_DB = -30;
+/** Ending by itself sooner than this means it doesn't work here right now. */
+const LIVE_BROKEN_MS = 2000;
 
 const KEEP_AWAKE_TAG = 'talk-mode';
 
@@ -62,7 +72,11 @@ export type VoiceConversationDeps = {
   keepAwake?: { on: () => Promise<void>; off: () => void };
   /** Keeps the phone's audio on between sounds (lib/voice/audioHold). */
   hold?: (on: boolean) => Promise<void>;
+  /** The mic that writes the words down while Ken talks (1.20.0). */
+  live?: { available: () => Promise<boolean>; start: StartLive };
 };
+
+const realLive = { available: liveAvailable, start: startLive };
 
 const realKeepAwake = {
   on: () => activateKeepAwakeAsync(KEEP_AWAKE_TAG),
@@ -98,6 +112,7 @@ export default function useVoiceConversation(
   const cue = deps.cue ?? playCue;
   const keepAwake = deps.keepAwake ?? realKeepAwake;
   const hold = deps.hold ?? holdAudio;
+  const live = deps.live ?? realLive;
 
   const recorder = useAudioRecorder(WAV_16K_MONO_METERED);
   const machineRef = useRef<ReturnType<typeof createConversationMachine> | null>(null);
@@ -107,9 +122,23 @@ export default function useVoiceConversation(
   // Real detector listens to the room for the first moment of each
   // capture, so a noisy car or cafe doesn't count as talking.
   const detectorRef = useRef(
-    deps.createDetector ? deps.createDetector() : createSilenceDetector({ calibrateMs: CALIBRATE_MS }),
+    deps.createDetector ? deps.createDetector()
+      : createSilenceDetector({ calibrateMs: CALIBRATE_MS, silenceWindowMs: END_SILENCE_MS }),
   );
+  const liveDetectorRef = useRef(
+    deps.createDetector
+      ? detectorRef.current
+      : createSilenceDetector({
+          calibrateMs: CALIBRATE_MS,
+          silenceWindowMs: END_SILENCE_MS,
+          speechThresholdDb: LIVE_SPEECH_DB,
+        }),
+  );
+  const liveRef = useRef<LiveCapture | null>(null);
+  const liveClosing = useRef<Promise<unknown>>(Promise.resolve());
+  const liveOff = useRef(false); // it failed; the recorder does this talk
   const [state, setState] = useState<ConversationState>('idle');
+  const [heard, setHeard] = useState(''); // the words so far, while Ken talks
   const [transcript, setTranscript] = useState<string | null>(null);
   const [level, setLevel] = useState(0);
   // What the phone is saying right now, shown under the bar.
@@ -221,7 +250,40 @@ export default function useVoiceConversation(
       if (!monitor && !quiet) await cue('listen');
       // Ken may have left talk mode while the chime played.
       const wanted = () => (monitor ? machine.state() === 'speaking' : machine.state() === 'listening');
-      for (let attempt = 0; ; attempt += 1) {
+      setHeard('');
+      await liveClosing.current;
+      if (!monitor && !liveOff.current && (await live.available())) {
+        const startedAt = Date.now();
+        try {
+          const language = await getVoiceLanguage();
+          if (!wanted() || capturingRef.current) return;
+          let words = '';
+          const capture = await live.start(language, {
+            onText: (text) => {
+              words = text;
+              setHeard(text);
+            },
+            onEnded: (reason) => {
+              if (liveRef.current !== capture || machine.state() !== 'listening') return;
+              // Broken here, so the recorder takes over for this talk.
+              const broken = Date.now() - startedAt < LIVE_BROKEN_MS;
+              if (broken) liveOff.current = true;
+              // With nothing said, listen again; else use what there is.
+              const nothing = !words && (broken || reason === 'no-speech');
+              runEffects(nothing ? machine.onNoSpeech() : machine.onEndOfSpeech());
+            },
+          });
+          if (!wanted() || capturingRef.current) {
+            liveClosing.current = capture.abort();
+            return;
+          }
+          liveRef.current = capture;
+        } catch {
+          liveOff.current = true;
+          await configureTalkAudioSession(false);
+        }
+      }
+      for (let attempt = 0; !liveRef.current; attempt += 1) {
         if (!wanted() || capturingRef.current) return;
         try {
           await recorder.prepareToRecordAsync();
@@ -235,16 +297,17 @@ export default function useVoiceConversation(
         }
       }
       capturingRef.current = true;
-      detectorRef.current.reset();
+      const detector = liveRef.current ? liveDetectorRef.current : detectorRef.current;
+      detector.reset();
       clearCaptureTimers();
       meterTimer.current = setInterval(() => {
-        const status = recorder.getStatus();
-        const next = levelFromDb(status.metering);
+        const db = liveRef.current ? liveRef.current.level() : recorder.getStatus().metering;
+        const next = levelFromDb(db);
         if (Math.abs(next - levelRef.current) > 0.06) {
           levelRef.current = next;
           setLevel(next);
         }
-        const event = detectorRef.current.push(status.metering, Date.now());
+        const event = detector.push(db, Date.now());
         const current = machine.state();
         if (event === 'speech-started' && current === 'speaking') {
           runEffects(machine.onBargeInSpeech());
@@ -252,7 +315,7 @@ export default function useVoiceConversation(
         else if (event === 'no-speech-timeout') {
           if (current === 'listening') runEffects(machine.onNoSpeech());
           // Monitoring the reply: never give up, keep watching.
-          else detectorRef.current.reset();
+          else detector.reset();
         }
       }, meterIntervalMs);
       // Hard cap: treat an endless turn as end-of-speech, same as dictation.
@@ -269,10 +332,27 @@ export default function useVoiceConversation(
   stopCaptureRef.current = async (transcribeClip: boolean) => {
     clearCaptureTimers();
     capturingRef.current = false;
+    const capture = liveRef.current;
+    liveRef.current = null;
     try {
-      await recorder.stop();
-      if (!transcribeClip) return;
-      const uri = recorder.uri;
+      let uri: string | null;
+      if (capture) {
+        const stopping = transcribeClip ? capture.stop() : capture.abort().then(() => null);
+        liveClosing.current = stopping.catch(() => {});
+        const said = await stopping;
+        if (!said) return;
+        if (said.text) {
+          // Ken saw the words while he talked, so they go out at once.
+          runEffects(machine.onTranscript(said.text));
+          runEffects(machine.onConfirmElapsed());
+          return;
+        }
+        uri = said.uri;
+      } else {
+        await recorder.stop();
+        if (!transcribeClip) return;
+        uri = recorder.uri;
+      }
       if (!uri) {
         runEffects(machine.onTranscript(null));
         return;
@@ -344,6 +424,8 @@ export default function useVoiceConversation(
       // still talking, so the first reply starts speaking immediately.
       void speaker.prewarm?.();
       readerRef.current.reset();
+      liveOff.current = false;
+      setHeard('');
       runEffects(machine.start());
     } else {
       clearConfirmTimer();
@@ -396,6 +478,14 @@ export default function useVoiceConversation(
     [machine, runEffects, cue],
   );
 
+  /** The Send button: don't wait for the silence, or for the countdown. */
+  const sendNow = useCallback(() => {
+    if (machine.state() === 'confirming') {
+      clearConfirmTimer();
+      runEffects(machine.onConfirmElapsed());
+    } else runEffects(machine.onEndOfSpeech()); // only while listening
+  }, [machine, runEffects, clearConfirmTimer]);
+
   /** Reject the pending transcript and retake the turn. */
   const cancel = useCallback(() => {
     clearConfirmTimer();
@@ -430,6 +520,8 @@ export default function useVoiceConversation(
       clearCaptureTimers();
       clearConfirmTimer();
       speaker.stop();
+      void liveRef.current?.abort();
+      liveRef.current = null;
     },
     [clearCaptureTimers, clearConfirmTimer, speaker],
   );
@@ -437,12 +529,14 @@ export default function useVoiceConversation(
   return {
     state,
     transcript,
+    heard,
     level,
     caption,
     active,
     toggle,
     interrupt,
     cancel,
+    sendNow,
     notifyReply,
     readStream,
     announce,

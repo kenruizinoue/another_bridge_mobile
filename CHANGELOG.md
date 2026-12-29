@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.22.0] - 2026-12-28
+
+### Changed
+
+- Talk mode follows the chat's mode. In Synced, what Ken says is typed into
+  the chat's Mac tab with a microphone after it, so the Mac shows the same
+  talk, and the reply's spoken part is read out once Claude finishes. Before,
+  talk mode always ran in Phone. What the tab asks, and why a message waits,
+  is said out loud. Needs the bridge's ticket 43. Ticket 46.
+
+## [1.21.0] - 2026-12-28
+
+### Added
+
+- A big Send button in talk mode: what Ken said so far goes out at once. It
+  also skips the countdown when there is one. Ticket 45.
+
+### Changed
+
+- Talk mode waits for 2.5 seconds of silence before it sends (was 1.2), so a
+  pause to think doesn't end the turn.
+
+## [1.20.0] - 2026-12-28
+
+### Changed
+
+- Talk mode writes the words down while Ken talks, shows them, and sends
+  them as soon as he stops: about 1.2 seconds after the last word instead of
+  more than 3. Apple's recognizer does it on the phone. The 2 second cancel
+  countdown is gone there. If it can't run (another engine picked in
+  settings, no on-device speech, an error) or wrote nothing, the recording
+  is transcribed as before, with the countdown. Ticket 44.
+
 ## [1.19.1] - 2026-12-28
 
 ### Fixed

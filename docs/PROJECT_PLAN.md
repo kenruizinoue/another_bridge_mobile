@@ -141,6 +141,9 @@ the bundle. After this pass:
 | 41 | Phone and Synced chat modes (1.17.0); the Mac tab label clears in seconds and never sticks (1.17.1) | Done (2026-12-28), installed 2026-12-28 |
 | 42 | Answer the Mac tab's questions from the phone (1.18.0) | Done (2026-12-28) |
 | 43 | Automatic mode, and a field for a custom answer (1.19.0) | Done (2026-12-28) |
+| 44 | Talk mode: words written while talking, sent at once (1.20.0) | Done (2026-12-28), installed 2026-12-28 |
+| 45 | Talk mode: 2.5 s of silence before sending, and a Send button (1.21.0) | Done (2026-12-28), installed 2026-12-28 |
+| 46 | Talk mode in Synced (1.22.0) | Done (2026-12-28), installed 2026-12-28 |
 
 ## Phase 1: no secrets, safe by default
 

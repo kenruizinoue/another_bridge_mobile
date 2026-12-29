@@ -46,6 +46,7 @@ import {
 } from '../lib/chatMode';
 import { loadCachedChat, peekCachedChat, saveCachedChat } from '../lib/localCache';
 import { createTextThrottle } from '../lib/streamThrottle';
+import { asVoiceMessage } from '../lib/voice/talkInTab';
 import {
   appendOlder,
   EMPTY_LIST,
@@ -553,7 +554,7 @@ export default function useChatSession(sessionId: string) {
       images: OutgoingImage[],
       files: OutgoingFile[],
       restore: () => void,
-      options?: { voice?: boolean; mode?: SendMode; spoken?: boolean },
+      options?: { voice?: boolean; mode?: SendMode; spoken?: boolean; onWay?: (synced: boolean) => void },
     ) => {
       if (!message && images.length === 0 && files.length === 0) return;
       setSendError(null);
@@ -577,13 +578,16 @@ export default function useChatSession(sessionId: string) {
         }
         if (!mounted.current) return;
       }
-      // Talk mode needs the word by word reply, so it always uses Phone.
-      if (modeRef.current === 'synced' && !voice && !spoken) {
+      const intoTab = modeRef.current === 'synced' && !voice;
+      options?.onWay?.(intoTab);
+      if (intoTab) {
+        // In talk mode the tab's hook knows a voice message by its mark.
+        const typed = spoken ? asVoiceMessage(message) : message;
         setQueued((q) => [...q, preview]);
         setSyncing(true);
         inFlight.current = true;
         try {
-          await enqueueResume(sessionId, message, images, files, false, false, { synced: true, now: mode === 'now' });
+          await enqueueResume(sessionId, typed, images, files, false, false, { synced: true, now: mode === 'now' });
         } catch (e) {
           if (!mounted.current) return;
           inFlight.current = false;

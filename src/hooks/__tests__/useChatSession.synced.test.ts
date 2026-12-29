@@ -72,13 +72,27 @@ it('a message sent before the first status still takes the right way', async () 
   await act(async () => release());
 });
 
-it('talk mode uses Phone even in a synced chat', async () => {
+it('talk mode types into the tab too, marked as voice', async () => {
   const { result } = await open();
+  const onWay = jest.fn();
   await act(async () => {
-    await result.current.send('say it', [], [], jest.fn(), { spoken: true });
+    await result.current.send('say it', [], [], jest.fn(), { spoken: true, onWay });
+  });
+  expect(m.enqueueResume).toHaveBeenCalledWith('sid', 'say it 🎤', [], [], false, false, { synced: true, now: false });
+  expect(m.resumeSessionStream).not.toHaveBeenCalled();
+  expect(onWay).toHaveBeenCalledWith(true);
+});
+
+it('talk mode in a Phone chat streams, unmarked', async () => {
+  await saveChatMode('sid', { mode: 'phone', connectors: false });
+  const { result } = await open();
+  const onWay = jest.fn();
+  await act(async () => {
+    await result.current.send('say it', [], [], jest.fn(), { spoken: true, onWay });
   });
   expect(m.enqueueResume).not.toHaveBeenCalled();
-  expect(m.resumeSessionStream).toHaveBeenCalled();
+  expect(m.resumeSessionStream.mock.calls[0][1]).toBe('say it');
+  expect(onWay).toHaveBeenCalledWith(false);
 });
 
 it('hands the message back when the bridge refuses it', async () => {

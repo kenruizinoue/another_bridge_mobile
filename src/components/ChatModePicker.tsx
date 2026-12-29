@@ -159,7 +159,7 @@ export default function ChatModePicker({
                 ) : null}
               </View>
             ) : null}
-            <Text style={styles.note}>Each chat remembers its mode. Talk mode always uses Phone.</Text>
+            <Text style={styles.note}>Each chat remembers its mode. Talk mode follows it: in Phone the voice starts sooner, in Synced the Mac shows what you say.</Text>
           </View>
         </View>
       </Modal>

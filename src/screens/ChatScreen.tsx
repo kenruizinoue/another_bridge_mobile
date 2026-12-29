@@ -34,7 +34,8 @@ import useVoiceConversation, { CONFIRM_WINDOW_MS } from '../hooks/useVoiceConver
 import useVoiceInput from '../hooks/useVoiceInput';
 import { loadDraft, saveDraft } from '../lib/drafts';
 import { createReplyWatcher } from '../lib/voice/replyWatcher';
-import { QUEUED_LINE, spokenSendError } from '../lib/voice/speechReply';
+import { spokenSendError } from '../lib/voice/speechReply';
+import { replyInTab, spokenHold, spokenQuestion, type SaidInTab } from '../lib/voice/talkInTab';
 import { colors, font, mono, space } from '../theme';
 
 // The list's props stay the same object between renders (1.13.0), so the
@@ -98,9 +99,19 @@ export default function ChatScreen({
   // (ticket 38) and the phone reads only that, as it streams. Ken's words
   // go out as he said them. A failed send hands the text back to the
   // draft so nothing is lost.
+  // In Synced they are typed into the Mac tab instead, and the reply is
+  // looked for after them in the transcript (1.22.0).
+  const saidInTab = useRef<SaidInTab | null>(null);
   const voiceSend = useCallback(
     (text: string) => {
-      void chat.send(text, [], [], () => setDraft(text), { spoken: true });
+      const after = chat.turns[0]?.index ?? -1;
+      saidInTab.current = null;
+      void chat.send(text, [], [], () => setDraft(text), {
+        spoken: true,
+        onWay: (inTab) => {
+          saidInTab.current = inTab ? { text, after } : null;
+        },
+      });
     },
     [chat],
   );
@@ -200,14 +211,19 @@ export default function ChatScreen({
     if (waitingReply && chat.sendError) conversation.fail(spokenSendError(chat.sendError));
   }, [waitingReply, chat.sendError, conversation]);
   const heldNow = waitingReply && !!chat.held;
-  const toldQueued = useRef(false);
+  const told = useRef(new Set<string>());
   useEffect(() => {
-    if (!waitingReply) toldQueued.current = false;
-    else if (heldNow && !toldQueued.current) {
-      toldQueued.current = true;
-      conversation.announce(QUEUED_LINE);
+    if (!waitingReply) {
+      told.current.clear();
+      return;
     }
-  }, [waitingReply, heldNow, conversation]);
+    // What the Mac tab asks comes first: only Ken can get it going again.
+    const asked = chat.question;
+    const key = asked ? asked.id : chat.held;
+    if (!key || told.current.has(key)) return;
+    told.current.add(key);
+    conversation.announce(asked ? spokenQuestion(asked) : spokenHold(key));
+  }, [waitingReply, chat.held, chat.question, conversation]);
   const lastTool = chat.streamTools[chat.streamTools.length - 1];
   const talkWait = useMemo(
     () => ({ queued: heldNow, activity: lastTool ? lastTool.label || lastTool.name : null }),
@@ -217,7 +233,17 @@ export default function ChatScreen({
   // Speak a finished reply: the watcher arms while the sent turn runs and
   // fires exactly once when the chat settles with a new assistant turn.
   const replyWatcher = useRef(createReplyWatcher());
+  const tabWorks = !!(chat.terminal?.active || chat.terminal?.waiting || chat.question);
   useEffect(() => {
+    if (saidInTab.current) {
+      if (conversation.state !== 'waitingReply') return;
+      const said = replyInTab(chat.turns, saidInTab.current, tabWorks || busy);
+      if (said) {
+        saidInTab.current = null;
+        conversation.notifyReply(said);
+      }
+      return;
+    }
     const latestAssistant = chat.turns.find((t) => t.role === 'assistant');
     const speech = replyWatcher.current.update({
       waiting: conversation.state === 'waitingReply',
@@ -227,7 +253,7 @@ export default function ChatScreen({
       schemaSpeech: chat.speech,
     });
     if (speech) conversation.notifyReply(speech);
-  }, [conversation, busy, chat.turns, chat.speech]);
+  }, [conversation, busy, tabWorks, chat.turns, chat.speech]);
 
   // Inverted list → contentOffset.y 0 is the visual bottom. Tracked so the
   // "new reply" pill only shows while reading older turns during a stream.
@@ -415,11 +441,13 @@ export default function ChatScreen({
           <ConversationPill
             state={conversation.state}
             transcript={conversation.transcript}
+            heard={conversation.heard}
             level={conversation.level}
             caption={conversation.caption}
             wait={talkWait}
             confirmMs={CONFIRM_WINDOW_MS}
             onCancel={conversation.cancel}
+            onSendNow={conversation.sendNow}
             onInterrupt={conversation.interrupt}
             onExit={conversation.toggle}
           />
