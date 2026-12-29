@@ -49,7 +49,7 @@ export function playCue(cue: Cue): Promise<void> {
     };
     const timer = setTimeout(finish, MAX_CUE_MS);
     try {
-      player = createAudioPlayer(SOUNDS[cue]);
+      player = createAudioPlayer(SOUNDS[cue], { keepAudioSessionActive: true });
       player.addListener('playbackStatusUpdate', (status) => {
         if (status.didJustFinish) finish();
       });

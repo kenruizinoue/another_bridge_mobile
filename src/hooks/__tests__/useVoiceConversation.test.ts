@@ -69,6 +69,7 @@ async function setup({
   const transcribe = jest.fn(async () => ({ text: transcribeText }));
   const cue = jest.fn(async () => {});
   const keepAwake = { on: jest.fn(async () => {}), off: jest.fn() };
+  const hold = jest.fn(async () => {});
   const hook = await renderHook(() =>
     useVoiceConversation(
       { onSend, onError },
@@ -81,10 +82,11 @@ async function setup({
         getBargeIn: async () => bargeIn,
         cue,
         keepAwake,
+        hold,
       },
     ),
   );
-  return { hook, recorder, queue, detector, speaker, onSend, onError, transcribe, cue, keepAwake };
+  return { hook, recorder, queue, detector, speaker, onSend, onError, transcribe, cue, keepAwake, hold };
 }
 
 afterEach(() => {
@@ -101,6 +103,47 @@ it('toggle starts listening and polls the meter into the detector', async () => 
     jest.advanceTimersByTime(300);
   });
   expect(detector.push).toHaveBeenCalled();
+});
+
+it('a mic that is busy for a moment is tried again', async () => {
+  const { hook, recorder, onError } = await setup();
+  recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error('busy')).mockRejectedValueOnce(new Error('busy'));
+  await act(async () => hook.result.current.toggle());
+  for (let i = 0; i < 4; i += 1) await act(async () => jest.advanceTimersByTimeAsync(400));
+  expect(recorder.prepareToRecordAsync).toHaveBeenCalledTimes(3);
+  expect(recorder.record).toHaveBeenCalledTimes(1);
+  expect(onError).not.toHaveBeenCalled();
+  expect(hook.result.current.state).toBe('listening');
+});
+
+it('a mic that never opens says why and ends talk mode', async () => {
+  const { hook, recorder, onError } = await setup();
+  recorder.prepareToRecordAsync.mockRejectedValue(
+    new Error("Calling the 'prepareToRecordAsync' function has failed\n→ Caused by: Session activation failed"),
+  );
+  await act(async () => hook.result.current.toggle());
+  for (let i = 0; i < 4; i += 1) await act(async () => jest.advanceTimersByTimeAsync(400));
+  expect(onError).toHaveBeenCalledWith('Could not open the microphone. iPhone says: Session activation failed');
+  expect(hook.result.current.state).toBe('idle');
+});
+
+it('leaving while the mic is retried does not open it', async () => {
+  const { hook, recorder, onError } = await setup();
+  recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error('busy'));
+  await act(async () => hook.result.current.toggle());
+  await act(async () => hook.result.current.toggle());
+  await act(async () => jest.advanceTimersByTimeAsync(2000));
+  expect(recorder.record).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('the phone audio stays on for the whole of talk mode', async () => {
+  const { hook, hold } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  expect(hold.mock.calls).toEqual([[true]]);
+  await act(async () => hook.result.current.toggle());
+  expect(hold.mock.calls).toEqual([[true], [false]]);
 });
 
 it('end of speech transcribes, confirms, then auto-sends after the window', async () => {

@@ -12,6 +12,7 @@ import {
   type ConversationEffect,
   type ConversationState,
 } from '../lib/voice/conversationMachine';
+import { holdAudio } from '../lib/voice/audioHold';
 import { playCue, type CuePlayer } from '../lib/voice/cues';
 import { getBargeInEnabled } from '../lib/voice/preference';
 import { createSilenceDetector } from '../lib/voice/silenceDetector';
@@ -29,6 +30,16 @@ export const WORKING_CUE_MS = 12_000;
 export const CALIBRATE_MS = 450;
 
 const KEEP_AWAKE_TAG = 'talk-mode';
+
+/** Waits before the mic is tried again: another app, a call that just
+ *  ended or a Bluetooth switch can hold it for a moment. */
+export const MIC_RETRY_MS = [300, 900];
+
+/** The reason in a native error, without expo's wrapping. */
+export function micProblem(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  return (text.split(/Caused by:/i).pop() ?? text).replace(/\s+/g, ' ').trim().slice(0, 160);
+}
 
 /** Microphone level (dBFS) as 0..1 for the listening meter. */
 export function levelFromDb(db: number | undefined): number {
@@ -49,6 +60,8 @@ export type VoiceConversationDeps = {
   cue?: CuePlayer;
   /** Keeps the screen on while talk mode runs, so iOS never suspends it. */
   keepAwake?: { on: () => Promise<void>; off: () => void };
+  /** Keeps the phone's audio on between sounds (lib/voice/audioHold). */
+  hold?: (on: boolean) => Promise<void>;
 };
 
 const realKeepAwake = {
@@ -84,6 +97,7 @@ export default function useVoiceConversation(
   const getBargeIn = deps.getBargeIn ?? getBargeInEnabled;
   const cue = deps.cue ?? playCue;
   const keepAwake = deps.keepAwake ?? realKeepAwake;
+  const hold = deps.hold ?? holdAudio;
 
   const recorder = useAudioRecorder(WAV_16K_MONO_METERED);
   const machineRef = useRef<ReturnType<typeof createConversationMachine> | null>(null);
@@ -206,10 +220,20 @@ export default function useVoiceConversation(
       // recorded as speech.
       if (!monitor && !quiet) await cue('listen');
       // Ken may have left talk mode while the chime played.
-      const wanted = monitor ? machine.state() === 'speaking' : machine.state() === 'listening';
-      if (!wanted || capturingRef.current) return;
-      await recorder.prepareToRecordAsync();
-      recorder.record();
+      const wanted = () => (monitor ? machine.state() === 'speaking' : machine.state() === 'listening');
+      for (let attempt = 0; ; attempt += 1) {
+        if (!wanted() || capturingRef.current) return;
+        try {
+          await recorder.prepareToRecordAsync();
+          if (!wanted()) return;
+          recorder.record();
+          break;
+        } catch (e) {
+          if (attempt >= MIC_RETRY_MS.length) throw e;
+          await new Promise((r) => setTimeout(r, MIC_RETRY_MS[attempt]));
+          if (wanted()) await configureTalkAudioSession(monitor);
+        }
+      }
       capturingRef.current = true;
       detectorRef.current.reset();
       clearCaptureTimers();
@@ -235,8 +259,9 @@ export default function useVoiceConversation(
       capTimer.current = setTimeout(() => {
         runEffects(machine.onEndOfSpeech());
       }, MAX_RECORDING_MS);
-    } catch {
-      onError('Could not start listening.');
+    } catch (e) {
+      const why = micProblem(e);
+      onError(`Could not open the microphone. ${why ? `iPhone says: ${why}` : ''}`.trim());
       runEffects(machine.stop());
     }
   };
@@ -307,6 +332,11 @@ export default function useVoiceConversation(
     void keepAwake.on().catch(() => {});
     return () => keepAwake.off();
   }, [active, keepAwake]);
+  useEffect(() => {
+    if (!active) return;
+    void hold(true);
+    return () => void hold(false);
+  }, [active, hold]);
 
   const toggle = useCallback(() => {
     if (machine.state() === 'idle') {

@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.19.1] - 2026-12-28
+
+### Fixed
+
+- Talk mode could stop with "Could not start listening." The audio library
+  switches the phone's audio off 100 ms after any sound ends, which hit the
+  mic opening right after the "your turn" chime. Audio now stays on while
+  talk mode runs, and a mic that is busy is tried twice more. If it still
+  fails, the message says what iOS reported.
+
 ## [1.19.0] - 2026-12-28
 
 ### Added

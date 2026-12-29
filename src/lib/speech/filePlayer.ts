@@ -2,11 +2,12 @@
 // remoteSpeaker shell so tests can inject a fake player and this stays
 // the only speech file touching the native audio player.
 import { createAudioPlayer } from 'expo-audio';
+import { audioHeld } from '../voice/audioHold';
 import type { PlayFile } from './remoteSpeaker';
 import type { SpeakResult } from './types';
 
 export const expoFilePlayer: PlayFile = (uri, onFinish) => {
-  const player = createAudioPlayer(uri);
+  const player = createAudioPlayer(uri, { keepAudioSessionActive: audioHeld() });
   let settled = false;
 
   const settle = (result: SpeakResult) => {
