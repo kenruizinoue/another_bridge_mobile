@@ -12,6 +12,7 @@ export type TerminalInfo = {
   active: boolean;
   agents: number; // its agents that are still working
   waiting?: boolean; // it shows a question or a permission prompt
+  compacting?: string | null; // for how long ("14s"), null when it isn't (1.31.0)
 };
 
 export type SessionCard = {

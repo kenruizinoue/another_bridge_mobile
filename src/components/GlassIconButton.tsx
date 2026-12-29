@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
-import { colors } from '../theme';
+import { Pressable, StyleSheet } from 'react-native';
+import { NeonRing, NeonSpinner, useTouchGlow } from './Neon';
+import { colors, neon } from '../theme';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -26,9 +27,11 @@ export default function GlassIconButton({
   testID?: string;
   label?: string; // VoiceOver label
 }) {
-  const iconColor = filled ? '#06121d' : disabled ? colors.textDim : colors.accent;
+  const iconColor = filled ? colors.onAccent : disabled ? colors.textDim : colors.accent;
+  const { on, touch } = useTouchGlow();
   return (
     <Pressable
+      {...touch}
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -39,12 +42,23 @@ export default function GlassIconButton({
         styles.base,
         { width: size, height: size, borderRadius: size / 2 },
         filled ? styles.filled : styles.glass,
+        filled && !disabled && neon.lit,
+        on && neon.button,
         disabled && styles.disabled,
         pressed && styles.pressed,
       ]}
     >
+      {disabled ? null : (
+        <NeonRing
+          light={on ? 'button' : 'none'}
+          corner={size / 2 + (on ? 4 : 0)}
+          line={on ? 2 : 1}
+          seconds={1.6}
+          inset={on ? -5 : -1}
+        />
+      )}
       {busy ? (
-        <ActivityIndicator size="small" color={filled ? '#06121d' : colors.accent} />
+        <NeonSpinner size="small" color={filled ? colors.onAccent : colors.accent} />
       ) : (
         <Ionicons name={name} size={Math.round(size * 0.52)} color={iconColor} />
       )}
@@ -55,10 +69,10 @@ export default function GlassIconButton({
 const styles = StyleSheet.create({
   base: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   glass: {
-    backgroundColor: 'rgba(94,177,255,0.12)', // accent @ low alpha → glassy
-    borderColor: 'rgba(94,177,255,0.35)',
+    backgroundColor: colors.accentFill,
+    borderColor: colors.accentLine,
   },
   filled: { backgroundColor: colors.accent, borderColor: colors.accent },
-  disabled: { backgroundColor: 'rgba(125,138,153,0.10)', borderColor: 'rgba(125,138,153,0.25)' },
+  disabled: { backgroundColor: colors.off, borderColor: colors.offLine },
   pressed: { opacity: 0.6 },
 });

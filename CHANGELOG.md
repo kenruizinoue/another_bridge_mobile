@@ -4,6 +4,48 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.32.0] - 2026-12-29
+
+### Changed
+
+- The whole app wears the neon of Anothertask: its dark palette, its blue and
+  pink, and the same light, speed and blur. The light circles what is working
+  now (a chat's card, a session on the Mac, the loaders, talk mode in the
+  color of whose turn it is), what is picked or filled stays lit, and a touch
+  lights the rest. With Reduce Motion on, the lights stand still. The light is
+  the app's own native view (`modules/neon`), since React Native can't draw an
+  angular gradient. Ticket 64.
+- "On the Mac" has a new layout: how many sessions work, how many commands run
+  and how many are open, then the working ones with their commands, then the
+  others. Each session shows once.
+- The keyboard, menus, alerts and the launch screen are dark.
+
+## [1.31.1] - 2026-12-29
+
+### Fixed
+
+- After a compaction the chat showed nothing. The bridge now sends a line for
+  it (bridge ticket 48), and the chats saved on the phone are read again once,
+  since their turns moved. Ticket 63.
+
+## [1.31.0] - 2026-12-29
+
+### Added
+
+- The chat shows when the Mac tab compacts the conversation, and for how
+  long. Talk mode says it once. Needs bridge ticket 47. Ticket 62.
+
+## [1.30.0] - 2026-12-29
+
+### Added
+
+- Music from another app keeps playing in talk mode, quieter. Off by default,
+  in Settings: with the iPhone's mic (Bluetooth keeps its good sound) or with
+  the headphones' mic. For headphones; from the speaker, lyrics count as
+  words. Ticket 57.
+- While Claude works it says short updates, in Phone mode too (bridge ticket
+  46). Ticket 61.
+
 ## [1.29.0] - 2026-12-29
 
 ### Added

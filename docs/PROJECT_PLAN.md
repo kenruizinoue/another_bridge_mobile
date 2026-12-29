@@ -154,10 +154,14 @@ the bundle. After this pass:
 | 54 | Talk mode survives leaving the app and coming back (1.27.1) | Built (2026-12-29), to be tried on the phone |
 | 55 | Show the voice and engine really in use, honest downloads (1.28.0) | Built (2026-12-29), to be tried on the phone |
 | 56 | No gaps in the Neural voice (1.28.1) | Built (2026-12-29), to be tried on the phone |
-| 57 | Keep music (Spotify) playing in talk mode: a switch in Settings, off by default; share the audio session and lower the music while Ken or Claude talks; on the phone's speaker, no interrupting by voice, since lyrics count as words. Test wired, AirPods, speaker and car | Future idea (2026-12-29), not started |
+| 57 | Music (Spotify) keeps playing in talk mode, lowered for the whole talk; Settings picks the iPhone's or the headphones' mic (1.30.0) | Built (2026-12-29), to be tried on the phone with headphones |
 | 58 | Loading a Neural voice must not turn the mic off (1.28.2) | Built (2026-12-29), to be tried on the phone |
 | 59 | "Apple failed" after a reply must not stick (1.29.0) | Built (2026-12-29), to be tried on the phone |
 | 60 | Parakeet v3 on the phone as a fourth transcription engine (1.29.0) | Works on the phone (2026-12-29) |
+| 61 | Read Claude's updates aloud while it works, with bridge ticket 46 (1.30.0) | Built (2026-12-29), to be tried on the phone |
+| 62 | Show and say that the Mac tab is compacting the conversation (1.31.0) | Built (2026-12-29), to be tried on the phone |
+| 63 | A line in the chat where the conversation was compacted (1.31.1) | Built (2026-12-29), to be tried on the phone |
+| 64 | The neon of Anothertask on the whole app, and a new "On the Mac" screen (1.32.0) | Built (2026-12-29), to be tried on the phone |
 
 ## Phase 1: no secrets, safe by default
 

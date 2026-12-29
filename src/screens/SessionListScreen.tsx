@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
   ActionSheetIOS,
-  ActivityIndicator,
   Alert,
   Platform,
   FlatList,
@@ -22,7 +21,8 @@ import SettingsSheet from '../components/SettingsSheet';
 import useDeleteSession from '../hooks/useDeleteSession';
 import useOpenOnMac from '../hooks/useOpenOnMac';
 import useSessionList from '../hooks/useSessionList';
-import { colors, font, mono, space } from '../theme';
+import { NeonSpinner } from '../components/Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 // The card list. Tapping a card calls onOpen(card). The + button starts a
 // new session (onNew) or switches to "Resume on Mac", where tapping a card
@@ -137,10 +137,10 @@ export default function SessionListScreen({
         ) : null}
       </View>
       <View style={styles.titleRow}>
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Text style={[styles.headerTitle, neon.room]} numberOfLines={1}>
           Conversations
         </Text>
-        {!loading && !showError ? <Text style={styles.headerCount}>{sessions.length}</Text> : null}
+        {!loading && !showError ? <Text style={[styles.headerCount, neon.room]}>{sessions.length}</Text> : null}
       </View>
 
       {pickForMac ? (
@@ -159,13 +159,13 @@ export default function SessionListScreen({
       ) : null}
       {removal.deleting ? (
         <View style={styles.pickBanner} testID="session-deleting">
-          <ActivityIndicator color={colors.accent} />
+          <NeonSpinner color={colors.accent} />
           <Text style={styles.pickText}>Deleting…</Text>
         </View>
       ) : null}
       {mac.opening ? (
         <View style={styles.pickBanner} testID="mac-opening">
-          <ActivityIndicator color={colors.accent} />
+          <NeonSpinner color={colors.accent} />
           <Text style={styles.pickText}>Opening it on the Mac…</Text>
         </View>
       ) : null}
@@ -185,7 +185,7 @@ export default function SessionListScreen({
         <View style={styles.center}>
           {list.restoring ? null : (
             <>
-              <ActivityIndicator color={colors.accent} />
+              <NeonSpinner color={colors.accent} />
               <Text style={styles.dim}>Loading sessions…</Text>
             </>
           )}
@@ -251,25 +251,24 @@ const styles = StyleSheet.create({
     gap: space.md,
     paddingHorizontal: space.xl,
     paddingTop: space.sm,
-    paddingBottom: space.md,
   },
-  headerTitle: { flexShrink: 1, color: colors.textPrimary, fontSize: 30, fontWeight: '700' },
-  headerCount: { color: colors.accent, fontSize: font.title, fontWeight: '600' },
+  headerTitle: { ...neon.text, flexShrink: 1, color: colors.textPrimary, fontSize: 30, fontWeight: '700' },
+  headerCount: { ...neon.text, color: colors.accent, fontSize: font.title, fontWeight: '600' },
   headerSpacer: { flex: 1 },
   version: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
-  listContent: { paddingVertical: 6, paddingBottom: 24 },
+  listContent: { paddingTop: 18, paddingBottom: 24 },
   grow: { flexGrow: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: space.sm },
   dim: { color: colors.textDim, fontSize: font.meta, textAlign: 'center' },
   errorTitle: { color: colors.error, fontSize: font.title, fontWeight: '600' },
-  errorMsg: { color: '#c0c9d4', fontSize: font.meta, textAlign: 'center' },
+  errorMsg: { color: colors.textBody, fontSize: font.meta, textAlign: 'center' },
   retry: {
     marginTop: space.sm,
     paddingHorizontal: space.xl,
     paddingVertical: space.sm,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.accentLine,
   },
   retryText: { color: colors.accent, fontSize: font.meta, fontFamily: mono },
   pickBanner: {
@@ -282,8 +281,9 @@ const styles = StyleSheet.create({
     paddingVertical: space.sm,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(13,19,26,0.92)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.floating,
+    ...neon.lit,
   },
   pickText: { flex: 1, color: colors.textPrimary, fontSize: font.meta },
   pickCancel: { color: colors.accent, fontSize: font.meta, fontFamily: mono },

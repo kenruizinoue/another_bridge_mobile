@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatSize, thumbSource, type FileEntry, type FileKind } from '../api/files';
 import { relativeTime } from '../lib/time';
+import { NeonRing, useTouchGlow } from './Neon';
 import { colors, font, mono, space } from '../theme';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -33,14 +34,17 @@ export default function FileRow({
   const meta = [entry.kind === 'dir' ? 'folder' : formatSize(entry.size), relativeTime(entry.modified)]
     .filter(Boolean)
     .join(' · ');
+  const { on, touch } = useTouchGlow();
   return (
     <Pressable
+      {...touch}
       testID={`file-row-${entry.path}`}
       accessibilityRole="button"
       accessibilityLabel={`${entry.kind === 'dir' ? 'Folder' : 'File'} ${entry.name}`}
       onPress={() => onPress(entry)}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
+      <NeonRing light={on ? 'card' : 'none'} corner={12} line={on ? 2 : 1} halo={on ? 0.6 : 0} />
       <View style={styles.thumbBox}>
         {thumb ? (
           <Image testID={`file-thumb-${entry.path}`} source={thumbSource(root, thumb, version)} style={styles.thumb} resizeMode="cover" />
@@ -66,17 +70,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
-    paddingHorizontal: space.lg,
-    paddingVertical: space.sm + 2,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.divider,
+    marginHorizontal: space.md,
+    marginTop: space.sm + 2,
+    padding: space.sm + 2,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   pressed: { backgroundColor: colors.surfacePressed },
   thumbBox: {
     width: 44,
     height: 44,
     borderRadius: 8,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bg,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',

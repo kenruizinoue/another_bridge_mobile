@@ -1,7 +1,7 @@
 import { createContext, memo, useContext } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { ToolRef } from '../api/types';
-import { colors, font, mono, space } from '../theme';
+import { colors, font, mono, neon, space } from '../theme';
 import Markdown from './Markdown';
 import ToolLines from './ToolLines';
 
@@ -42,7 +42,7 @@ export function LiveReplyHeader() {
 
 const styles = StyleSheet.create({
   turn: { marginBottom: space.lg + 2 },
-  role: { color: colors.accent, fontSize: font.small, fontFamily: mono, marginBottom: space.xs },
-  cursor: { color: colors.accent, fontSize: font.body, lineHeight: 20, fontFamily: mono },
+  role: { ...neon.text, color: colors.accent, fontSize: font.small, fontFamily: mono, marginBottom: space.xs },
+  cursor: { ...neon.text, color: colors.accent, fontSize: font.body, lineHeight: 20, fontFamily: mono },
   tools: { marginTop: space.sm },
 });

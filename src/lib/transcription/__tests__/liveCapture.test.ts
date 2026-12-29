@@ -1,4 +1,5 @@
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
+import { setMusicMode } from '../../voice/music';
 import { dbFromVolume, FINAL_WAIT_MS, START_WAIT_MS, startLive } from '../liveCapture';
 
 jest.useFakeTimers();
@@ -16,9 +17,13 @@ beforeEach(() => {
   });
 });
 
+// The settings are read first.
+const ready = () => jest.advanceTimersByTimeAsync(0);
+
 async function open() {
   const handlers = { onText: jest.fn(), onEnded: jest.fn() };
   const started = startLive('en-US', handlers);
+  await ready();
   emit('end'); // the turn before, closing late
   emit('start');
   emit('audiostart', { uri: 'file://a.wav' });
@@ -57,16 +62,19 @@ it('says when it ended by itself', async () => {
 it('refuses when the mic does not open', async () => {
   const handlers = { onText: jest.fn(), onEnded: jest.fn() };
   const failed = startLive('en-US', handlers);
+  await ready();
   emit('error', { error: 'audio-capture' });
   await expect(failed).rejects.toThrow('audio-capture');
   const slow = startLive('en-US', handlers);
   const check = expect(slow).rejects.toThrow('too long');
+  await ready();
   await jest.advanceTimersByTimeAsync(START_WAIT_MS);
   await check;
 });
 
 it('opens even when the turn before says "aborted" late', async () => {
   const started = startLive('en-US', { onText: jest.fn(), onEnded: jest.fn() });
+  await ready();
   emit('error', { error: 'aborted' });
   emit('start');
   expect(await started).toBeDefined();
@@ -77,9 +85,20 @@ it('reads the level', () => {
   expect(dbFromVolume(4)).toBe(-30);
 });
 
-it("over the phone's voice it cancels the echo and records nothing", () => {
+it("over the phone's voice it cancels the echo and records nothing", async () => {
   void startLive('en-US', { onText: jest.fn(), onEnded: jest.fn() }, { overVoice: true }).catch(() => {});
+  await ready();
   const asked = m.start.mock.calls[0][0];
   expect(asked.iosVoiceProcessingEnabled).toBe(true);
   expect(asked.recordingOptions).toBeUndefined();
+});
+
+it('with music on it shares the audio and leaves out the echo cancelling', async () => {
+  await setMusicMode('phoneMic');
+  void startLive('en-US', { onText: jest.fn(), onEnded: jest.fn() }, { overVoice: true }).catch(() => {});
+  await ready();
+  const asked = m.start.mock.calls[0][0];
+  expect(asked.iosVoiceProcessingEnabled).toBeUndefined();
+  expect(asked.iosCategory.categoryOptions).toContain('mixWithOthers');
+  await setMusicMode('off');
 });

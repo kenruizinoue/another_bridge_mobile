@@ -1,8 +1,9 @@
+import { useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Attachment, FileAttachment } from '../hooks/useAttachments';
 import type { SendMode } from '../hooks/useChatSession';
 import type { VoiceStatus } from '../hooks/useVoiceInput';
-import { colors, font, mono, space } from '../theme';
+import { colors, font, mono, neon, space } from '../theme';
 import AttachmentStrip from './AttachmentStrip';
 import GlassIconButton from './GlassIconButton';
 
@@ -59,6 +60,7 @@ export default function Composer({
   running?: boolean; // a phone turn is running, so Stop can end it
   onStop?: () => void; // shown in place of send while the input is empty
 }) {
+  const [focused, setFocused] = useState(false);
   const hasContent = !!draft.trim() || attachments.length > 0 || files.length > 0;
   const showSwitch = busy && hasContent && !!onModeChange;
   const effectiveMode: SendMode = showSwitch && mode === 'now' && nowAvailable ? 'now' : 'after';
@@ -118,8 +120,9 @@ export default function Composer({
             {nowReason}
           </Text>
         ) : null}
-        <View style={styles.card}>
+        <View style={[styles.card, focused && styles.cardFocused]}>
           <TextInput
+            keyboardAppearance="dark"
             testID="composer-input"
             style={styles.input}
             value={draft}
@@ -138,8 +141,10 @@ export default function Composer({
                       : 'Queue a message…'
                     : 'Message… (continues this session)'
             }
-            placeholderTextColor="#4a5666"
+            placeholderTextColor={colors.textFaint}
             multiline
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
           />
           <View style={styles.buttonRow}>
             <GlassIconButton
@@ -234,21 +239,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.accentLine,
     justifyContent: 'center',
   },
-  chipSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipDisabled: { borderColor: 'rgba(125,138,153,0.25)' },
+  chipSelected: { ...neon.lit, backgroundColor: colors.accent, borderColor: colors.accent },
+  chipDisabled: { borderColor: colors.offLine },
   chipText: { color: colors.accent, fontSize: font.small, fontWeight: '600' },
-  chipTextSelected: { color: '#06121d' },
+  chipTextSelected: { color: colors.onAccent },
   chipTextDisabled: { color: colors.textDim },
   stop: {
     width: 36,
     height: 36,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,107,107,0.55)',
-    backgroundColor: 'rgba(255,107,107,0.14)',
+    borderColor: colors.errorLine,
+    backgroundColor: colors.errorFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -271,6 +276,7 @@ const styles = StyleSheet.create({
     paddingTop: space.md,
     paddingBottom: space.sm,
   },
+  cardFocused: { ...neon.edge, borderColor: colors.accent },
   input: {
     color: colors.textBody,
     fontSize: font.body,

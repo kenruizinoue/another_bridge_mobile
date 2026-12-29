@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   ActionSheetIOS,
-  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -17,7 +16,8 @@ import { describeStop, stopSession } from '../api/sessions';
 import GlassIconButton from '../components/GlassIconButton';
 import useProcesses from '../hooks/useProcesses';
 import { formatDuration } from '../lib/time';
-import { colors, font, mono, space } from '../theme';
+import { NeonRing, NeonSpinner } from '../components/Neon';
+import { colors, font, glowOf, mono, neon, space, textGlowOf } from '../theme';
 
 const ORIGIN_LABEL: Record<ClaudeProcess['origin'], string> = {
   phone: 'Phone turn',
@@ -25,9 +25,15 @@ const ORIGIN_LABEL: Record<ClaudeProcess['origin'], string> = {
   headless: 'Headless',
 };
 
+const ORIGIN_ICON: Record<ClaudeProcess['origin'], React.ComponentProps<typeof Ionicons>['name']> = {
+  phone: 'phone-portrait-outline',
+  mac_tab: 'desktop-outline',
+  headless: 'terminal-outline',
+};
+
 // "On the Mac": the Bash commands Claude is running right now, grouped by
-// session, each with Stop, then every Claude process that is open (Mac
-// tabs and phone turns). Refreshes every 3 s while open. Opens as a
+// session, each with Stop, then the other open Claude processes (Mac tabs
+// and phone turns). Refreshes every 3 s while open. Opens as a
 // full-screen sheet from the conversation list.
 export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
   // A Modal gets no SafeAreaView insets on iOS, so pad with the app's.
@@ -36,6 +42,7 @@ export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
   const list = procs.data?.claude ?? [];
   // Sessions with something to stop: a command running, or Claude working.
   const busy = list.filter((p) => p.commands.length > 0 || p.status === 'busy');
+  const quiet = list.filter((p) => !busy.includes(p));
   const total = procs.data?.commands ?? 0;
 
   // Stop a whole session: its turn (a phone turn, or Esc in its Mac tab),
@@ -88,7 +95,7 @@ export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
       <View style={styles.header}>
         <GlassIconButton name="close" onPress={onClose} size={40} testID="processes-close" label="Close" />
         <View style={styles.headerText}>
-          <Text style={styles.title}>On the Mac</Text>
+          <Text style={[styles.title, neon.room]}>On the Mac</Text>
           <Text style={styles.subtitle} testID="processes-summary">
             {procs.data
               ? total === 0
@@ -111,7 +118,7 @@ export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
 
       {!procs.data && !procs.error ? (
         <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
+          <NeonSpinner color={colors.accent} />
         </View>
       ) : (
         <ScrollView
@@ -126,24 +133,27 @@ export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
             </Text>
           ) : null}
 
+          {procs.data ? (
+            <View style={styles.tiles}>
+              <Tile count={busy.length} label="working" color={colors.accent} />
+              <Tile count={total} label={total === 1 ? 'command' : 'commands'} color={colors.pink} />
+              <Tile count={list.length} label="open" color={colors.user} />
+            </View>
+          ) : null}
+
+          {busy.length > 0 ? <SectionLabel text="Working now" count={busy.length} /> : null}
           {busy.map((proc) => (
             <View key={proc.pid} style={styles.group} testID={`processes-group-${proc.pid}`}>
+              <NeonRing light="card" corner={14} halo={0.6} />
               <View style={styles.groupHeader}>
-                <Text style={styles.groupTitle} numberOfLines={1}>
-                  {proc.title}
-                </Text>
-                <Text style={styles.badge}>{ORIGIN_LABEL[proc.origin]}</Text>
+                <OriginBadge origin={proc.origin} working />
+                <Session proc={proc} working />
                 {proc.session_id ? (
-                  <Pressable
+                  <StopButton
                     testID={`session-stop-${proc.pid}`}
-                    accessibilityRole="button"
-                    accessibilityLabel="Stop this session"
+                    label="Stop this session"
                     onPress={() => askStopSession(proc)}
-                    hitSlop={6}
-                    style={({ pressed }) => [styles.stop, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.stopText}>Stop</Text>
-                  </Pressable>
+                  />
                 ) : null}
               </View>
               {proc.commands.length === 0 ? (
@@ -160,37 +170,23 @@ export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
                       {cmd.processes > 1 ? ` · ${cmd.processes} processes` : ''}
                     </Text>
                   </View>
-                  <Pressable
+                  <StopButton
                     testID={`command-stop-${cmd.pid}`}
-                    accessibilityRole="button"
-                    accessibilityLabel="Stop command"
+                    label="Stop command"
                     onPress={() => confirmStop(proc, cmd)}
-                    disabled={procs.stopping === cmd.pid}
-                    hitSlop={6}
-                    style={({ pressed }) => [styles.stop, pressed && styles.pressed]}
-                  >
-                    {procs.stopping === cmd.pid ? (
-                      <ActivityIndicator size="small" color={colors.error} />
-                    ) : (
-                      <Text style={styles.stopText}>Stop</Text>
-                    )}
-                  </Pressable>
+                    busy={procs.stopping === cmd.pid}
+                  />
                 </View>
               ))}
             </View>
           ))}
 
-          {list.length > 0 ? <Text style={styles.sectionLabel}>Claude processes ({list.length})</Text> : null}
-          {list.map((proc) => (
-            <View key={`p-${proc.pid}`} style={styles.procRow} testID={`claude-${proc.pid}`}>
-              <View style={[styles.dot, proc.status === 'busy' ? styles.dotBusy : styles.dotIdle]} />
-              <Text style={styles.procTitle} numberOfLines={1}>
-                {proc.title}
-              </Text>
-              <Text style={styles.procMeta}>
-                {ORIGIN_LABEL[proc.origin]} · {proc.status === 'busy' ? 'working' : proc.status} ·{' '}
-                {formatDuration(proc.elapsed)}
-              </Text>
+          {quiet.length > 0 ? <SectionLabel text="Open, not working" count={quiet.length} /> : null}
+          {quiet.map((proc) => (
+            <View key={proc.pid} style={styles.quiet} testID={`claude-${proc.pid}`}>
+              <NeonRing corner={14} line={1} />
+              <OriginBadge origin={proc.origin} />
+              <Session proc={proc} />
             </View>
           ))}
 
@@ -207,6 +203,74 @@ export default function ProcessesScreen({ onClose }: { onClose: () => void }) {
   );
 }
 
+function Tile({ count, label, color }: { count: number; label: string; color: string }) {
+  const on = count > 0;
+  return (
+    <View style={[styles.tile, on && { borderColor: `${color}66` }, on && glowOf(color)]} testID={`tile-${label}`}>
+      <Text style={[styles.tileCount, on && textGlowOf(color), on && { color }]}>{count}</Text>
+      <Text style={styles.tileLabel}>{label}</Text>
+    </View>
+  );
+}
+
+function SectionLabel({ text, count }: { text: string; count: number }) {
+  return (
+    <Text style={styles.sectionLabel}>
+      {text} ({count})
+    </Text>
+  );
+}
+
+// Where it runs, as an icon. A light circles it while Claude works.
+function OriginBadge({ origin, working = false }: { origin: ClaudeProcess['origin']; working?: boolean }) {
+  return (
+    <View style={[styles.origin, working && neon.lit]}>
+      <NeonRing light={working ? 'button' : 'none'} corner={19} line={working ? 2 : 1} seconds={1.6} />
+      <Ionicons name={ORIGIN_ICON[origin]} size={18} color={working ? colors.accent : colors.textDim} />
+    </View>
+  );
+}
+
+function Session({ proc, working = false }: { proc: ClaudeProcess; working?: boolean }) {
+  const status = proc.status === 'busy' ? 'working' : proc.status;
+  return (
+    <View style={styles.session}>
+      <Text style={[styles.sessionTitle, working && neon.text, working && neon.room]} numberOfLines={2}>
+        {proc.title}
+      </Text>
+      <Text style={styles.sessionMeta}>
+        {ORIGIN_LABEL[proc.origin]} · {status} · open {formatDuration(proc.elapsed)}
+      </Text>
+    </View>
+  );
+}
+
+function StopButton({
+  testID,
+  label,
+  onPress,
+  busy = false,
+}: {
+  testID: string;
+  label: string;
+  onPress: () => void;
+  busy?: boolean;
+}) {
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      disabled={busy}
+      hitSlop={6}
+      style={({ pressed }) => [styles.stop, pressed && glowOf(colors.error)]}
+    >
+      {busy ? <NeonSpinner size="small" color={colors.error} /> : <Text style={styles.stopText}>Stop</Text>}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   header: {
@@ -220,31 +284,56 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.divider,
   },
   headerText: { flex: 1 },
-  title: { color: colors.textPrimary, fontSize: font.title, fontWeight: '600' },
+  title: { ...neon.text, color: colors.textPrimary, fontSize: font.title, fontWeight: '600' },
   subtitle: { color: colors.textDim, fontSize: font.small, marginTop: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   body: { padding: space.lg, gap: space.md, paddingBottom: space.xl * 2 },
   error: { color: colors.error, fontSize: font.meta },
+  tiles: { flexDirection: 'row', gap: space.md, marginBottom: space.xs },
+  tile: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: space.md,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  tileCount: { color: colors.textFaint, fontSize: 26, fontWeight: '700', fontVariant: ['tabular-nums'], paddingHorizontal: space.lg },
+  tileLabel: { color: colors.textDim, fontSize: font.small },
   group: {
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
     padding: space.md,
-    gap: space.sm,
+    gap: space.md,
+    marginBottom: space.sm,
   },
-  groupHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  groupTitle: { flex: 1, color: colors.textPrimary, fontSize: font.body, fontWeight: '600' },
-  badge: {
-    color: colors.accent,
-    fontSize: font.tiny,
-    fontFamily: mono,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+  groupHeader: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  quiet: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    padding: space.md,
   },
+  origin: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  session: { flex: 1, gap: 3 },
+  sessionTitle: { color: colors.textPrimary, fontSize: font.h3, fontWeight: '600' },
+  sessionMeta: { color: colors.textDim, fontSize: font.small },
   command: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -262,20 +351,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: 'rgba(255,107,107,0.55)',
-    backgroundColor: 'rgba(255,107,107,0.12)',
+    borderColor: colors.errorLine,
+    backgroundColor: colors.errorFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stopText: { color: colors.error, fontSize: font.small, fontWeight: '700' },
-  pressed: { opacity: 0.6 },
-  sectionLabel: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono, marginTop: space.sm },
-  procRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  dotBusy: { backgroundColor: colors.accent },
-  dotIdle: { backgroundColor: colors.textFaint },
-  procTitle: { flex: 1, color: colors.textBody, fontSize: font.small },
-  procMeta: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
+  sectionLabel: { color: colors.textDim, fontSize: font.small, fontWeight: '600', marginTop: space.sm },
   note: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
   noteText: { flex: 1, color: colors.textFaint, fontSize: font.tiny, lineHeight: 16 },
 });

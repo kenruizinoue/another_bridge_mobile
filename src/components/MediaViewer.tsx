@@ -12,6 +12,7 @@ import {
   type Size,
 } from '../lib/media/rotation';
 import { space } from '../theme';
+import { colors } from '../theme';
 import GlassIconButton from './GlassIconButton';
 import ZoomArea, { type ZoomHandle } from './ZoomArea';
 
@@ -165,6 +166,6 @@ export default function MediaViewer({
 const styles = StyleSheet.create({
   stage: { flex: 1, overflow: 'hidden', backgroundColor: '#000' },
   buttons: { position: 'absolute', flexDirection: 'row', gap: space.sm },
-  backing: { borderRadius: 22, backgroundColor: 'rgba(11,15,20,0.65)' },
+  backing: { borderRadius: 22, backgroundColor: colors.overMedia },
   controls: { position: 'absolute' },
 });

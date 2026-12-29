@@ -23,6 +23,7 @@ import {
   setVoiceLanguage,
 } from '../lib/transcription/preference';
 import { download, PARAKEET_DOWNLOAD, useDownloads, voiceDownload, WHISPER_DOWNLOAD } from '../lib/downloads';
+import { getMusicMode, setMusicMode, type MusicMode } from '../lib/voice/music';
 import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import { chooseVoice, LEVEL_NAME, refreshVoices, voiceFor, voicesFor } from '../lib/speech/appleVoices';
 import { expoSpeaker } from '../lib/speech/expoSpeaker';
@@ -38,7 +39,8 @@ import {
   whisperModel,
   type WhisperModelState,
 } from '../lib/transcription/whisperModel';
-import { colors, font, mono, space } from '../theme';
+import { NeonRing } from './Neon';
+import { colors, font, mono, neon, space } from '../theme';
 import GlassIconButton from './GlassIconButton';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -65,6 +67,20 @@ const SPEECH_TABS: { key: SpeechEngine; label: string; icon: IoniconName }[] = [
 // Settings sheet opened from the session list header. Today it holds the
 // voice transcription engine choice (same three tabs as another_interviewer)
 // and the app version. Selecting Whisper kicks the one-time model download.
+const MUSIC_TABS: { key: MusicMode; label: string; hint: string }[] = [
+  { key: 'off', label: 'Off', hint: 'Talk mode stops the music.' },
+  {
+    key: 'phoneMic',
+    label: 'iPhone mic',
+    hint: 'The music goes on, quieter, with good sound. Bluetooth headphones only play: keep the iPhone near you.',
+  },
+  {
+    key: 'headsetMic',
+    label: 'Headphones mic',
+    hint: 'The iPhone can stay in your pocket, but Bluetooth sounds like a phone call.',
+  },
+];
+
 const DOWNLOAD_NOTE = 'You can use another app meanwhile. Closing or updating this one stops the download.';
 
 export default function SettingsSheet({
@@ -83,6 +99,7 @@ export default function SettingsSheet({
   const [speechEngine, setSpeechEngineState] = useState<SpeechEngine>('device');
   const [, setVoicesRead] = useState(0); // the list lives in appleVoices
   const [bargeIn, setBargeIn] = useState(true);
+  const [music, setMusic] = useState<MusicMode>('off');
   const [neuralVoice, setNeuralVoice] = useState<string>('lessac-high');
   const [neuralReady, setNeuralReady] = useState<Record<string, boolean>>({});
   const [openAiVoice, setOpenAiVoiceState] = useState<OpenAiVoice>('alloy');
@@ -103,6 +120,7 @@ export default function SettingsSheet({
     void getSpeechEngine().then(setSpeechEngineState);
     void refreshVoices().then(() => setVoicesRead((n) => n + 1));
     void getBargeInEnabled().then(setBargeIn);
+    void getMusicMode().then(setMusic);
     void getNeuralVoiceId().then(setNeuralVoice);
     void getOpenAiVoice().then(setOpenAiVoiceState);
     void refreshNeuralReady();
@@ -177,7 +195,7 @@ export default function SettingsSheet({
             <GlassIconButton name="close" onPress={onClose} size={34} testID="settings-close" />
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll} contentContainerStyle={styles.scrolled}>
           <Text style={styles.sectionLabel}>voice transcription</Text>
           <View style={styles.tabs}>
             {TABS.map((tab) => {
@@ -187,8 +205,9 @@ export default function SettingsSheet({
                   key={tab.key}
                   testID={`engine-${tab.key}`}
                   onPress={() => void select(tab.key)}
-                  style={[styles.tab, active && styles.tabActive]}
+                  style={[styles.tab, active && neon.picked]}
                 >
+                  {active ? <NeonRing frame="lit" corner={10} /> : null}
                   <Ionicons
                     name={tab.icon}
                     size={15}
@@ -205,7 +224,7 @@ export default function SettingsSheet({
 
           {engine === 'openai' && !hasKey ? (
             <View style={styles.keyWarning} testID="openai-key-warning">
-              <Ionicons name="warning" size={15} color="#e0b34d" />
+              <Ionicons name="warning" size={15} color={colors.warn} />
               <Text style={styles.keyWarningText}>
                 No OpenAI key found. Add EXPO_PUBLIC_OPENAI_API_KEY to .env.local and rebuild the
                 app — until then this engine is skipped and dictation falls back to the on-device
@@ -284,8 +303,9 @@ export default function SettingsSheet({
                     setLanguage(item.key);
                     void setVoiceLanguage(item.key);
                   }}
-                  style={[styles.tab, active && styles.tabActive]}
+                  style={[styles.tab, active && neon.picked]}
                 >
+                  {active ? <NeonRing frame="lit" corner={10} /> : null}
                   <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
                     {item.label}
                   </Text>
@@ -309,8 +329,9 @@ export default function SettingsSheet({
                     setSpeechEngineState(tab.key);
                     void setSpeechEngine(tab.key).then(refreshEngines);
                   }}
-                  style={[styles.tab, active && styles.tabActive]}
+                  style={[styles.tab, active && neon.picked]}
                 >
+                  {active ? <NeonRing frame="lit" corner={10} /> : null}
                   <Ionicons
                     name={tab.icon}
                     size={15}
@@ -335,7 +356,7 @@ export default function SettingsSheet({
 
           {inUse?.voice.problem ? (
             <View style={styles.keyWarning} testID="voice-problem">
-              <Ionicons name="warning" size={15} color="#e0b34d" />
+              <Ionicons name="warning" size={15} color={colors.warn} />
               <Text style={styles.keyWarningText}>
                 {inUse.voice.problem}, so you hear {inUse.voice.name}.
               </Text>
@@ -359,8 +380,9 @@ export default function SettingsSheet({
                         { language },
                       );
                     }}
-                    style={[styles.voiceRow, active && styles.tabActive]}
+                    style={[styles.voiceRow, active && neon.picked]}
                   >
+                    {active ? <NeonRing frame="lit" corner={10} /> : null}
                     <Ionicons
                       name={active ? 'radio-button-on' : 'radio-button-off'}
                       size={15}
@@ -393,8 +415,9 @@ export default function SettingsSheet({
                     key={v.id}
                     testID={`neural-voice-${v.id}`}
                     onPress={() => void selectNeuralVoice(v.id)}
-                    style={[styles.voiceRow, active && styles.tabActive]}
+                    style={[styles.voiceRow, active && neon.picked]}
                   >
+                    {active ? <NeonRing frame="lit" corner={10} /> : null}
                     <Ionicons
                       name={active ? 'radio-button-on' : 'radio-button-off'}
                       size={15}
@@ -435,8 +458,9 @@ export default function SettingsSheet({
                       setOpenAiVoiceState(v);
                       void setOpenAiVoice(v);
                     }}
-                    style={[styles.voiceChip, active && styles.tabActive]}
+                    style={[styles.voiceChip, active && neon.picked]}
                   >
+                    {active ? <NeonRing frame="lit" corner={14} /> : null}
                     <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{v}</Text>
                   </Pressable>
                 );
@@ -454,6 +478,7 @@ export default function SettingsSheet({
             </View>
             <Switch
               testID="barge-in-toggle"
+              trackColor={{ true: colors.accent }}
               value={bargeIn}
               onValueChange={(next) => {
                 setBargeIn(next);
@@ -461,6 +486,27 @@ export default function SettingsSheet({
               }}
             />
           </View>
+
+          <Text style={styles.sectionLabel}>music in talk mode (use headphones)</Text>
+          <View style={styles.tabs}>
+            {MUSIC_TABS.map((tab) => (
+              <Pressable
+                key={tab.key}
+                testID={`music-${tab.key}`}
+                onPress={() => {
+                  setMusic(tab.key);
+                  void setMusicMode(tab.key);
+                }}
+                style={[styles.tab, tab.key === music && neon.picked]}
+              >
+                {tab.key === music ? <NeonRing frame="lit" corner={10} /> : null}
+                <Text style={[styles.tabLabel, tab.key === music && styles.tabLabelActive]}>{tab.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.toggleHint} testID="music-hint">
+            {MUSIC_TABS.find((tab) => tab.key === music)?.hint}
+          </Text>
 
           <Text style={styles.fallbackNote}>
             If the selected engine fails, the others are tried automatically.
@@ -477,17 +523,20 @@ export default function SettingsSheet({
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
+  overlay: { flex: 1, backgroundColor: colors.backdrop, justifyContent: 'flex-end' },
   panel: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    ...neon.sheet,
     padding: space.xl,
     paddingBottom: 34,
     maxHeight: '88%', // the voice list can be long
   },
+  // Edge to edge, so the scroll area doesn't cut the glow of a picked tab.
+  scroll: { marginHorizontal: -space.xl },
+  scrolled: { paddingHorizontal: space.xl, paddingBottom: space.md },
   panelHeader: { flexDirection: 'row', alignItems: 'center' },
   title: { color: colors.textPrimary, fontSize: font.h2, fontWeight: '700' },
   spacer: { flex: 1 },
@@ -514,12 +563,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.inputBg,
   },
-  tabActive: {
-    borderColor: 'rgba(94,177,255,0.55)',
-    backgroundColor: 'rgba(94,177,255,0.12)',
-  },
   tabLabel: { color: colors.textDim, fontSize: font.meta, fontFamily: mono },
-  tabLabelActive: { color: colors.accent },
+  tabLabelActive: { ...neon.text, color: colors.accent },
   description: {
     color: colors.textBody,
     fontSize: font.small,
@@ -536,9 +581,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
     overflow: 'hidden',
   },
-  progressFill: { height: 6, borderRadius: 3, backgroundColor: colors.accent },
+  progressFill: { ...neon.lit, height: 6, borderRadius: 3, backgroundColor: colors.accent },
   progressText: { color: colors.textDim, fontSize: font.tiny, fontFamily: mono },
-  downloadWarning: { color: '#e0b34d', fontSize: font.tiny, fontFamily: mono },
+  downloadWarning: { color: colors.warn, fontSize: font.tiny, fontFamily: mono },
   keyWarning: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -547,12 +592,12 @@ const styles = StyleSheet.create({
     padding: space.sm,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(224,179,77,0.45)',
-    backgroundColor: 'rgba(224,179,77,0.10)',
+    borderColor: colors.warnLine,
+    backgroundColor: colors.warnFill,
   },
   keyWarningText: {
     flex: 1,
-    color: '#e0b34d',
+    color: colors.warn,
     fontSize: font.tiny,
     fontFamily: mono,
     lineHeight: 16,

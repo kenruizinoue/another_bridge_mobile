@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { QueueItem, Steer } from '../api/sessions';
-import { colors, font, mono, space } from '../theme';
+import { colors, font, mono, neon, space } from '../theme';
 
 // What a message sent into the running turn is doing.
 export function steerLabel(steer: Steer): string {
@@ -148,7 +148,7 @@ function SmallButton({
         pressed && styles.pressed,
       ]}
     >
-      {icon ? <Ionicons name={icon} size={15} color={primary ? '#06121d' : colors.textDim} /> : null}
+      {icon ? <Ionicons name={icon} size={15} color={primary ? colors.onAccent : colors.textDim} /> : null}
       {iconOnly ? null : <Text style={[styles.btnText, primary && styles.btnTextPrimary]}>{label}</Text>}
     </Pressable>
   );
@@ -187,11 +187,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.sm,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.accentLine,
   },
-  btnPrimary: { backgroundColor: colors.accent, borderColor: colors.accent },
+  btnPrimary: { ...neon.lit, backgroundColor: colors.accent, borderColor: colors.accent },
   btnIcon: { width: 28, paddingHorizontal: 0, justifyContent: 'center', borderColor: colors.borderStrong },
   btnText: { color: colors.accent, fontSize: font.tiny, fontWeight: '600' },
-  btnTextPrimary: { color: '#06121d' },
+  btnTextPrimary: { color: colors.onAccent },
   pressed: { opacity: 0.6 },
 });

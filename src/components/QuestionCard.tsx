@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { TabOption, TabQuestion } from '../api/sessions';
-import { colors, font, mono, space } from '../theme';
+import { NeonSpinner } from './Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 // What Claude asks in the Mac tab, with its choices as buttons (ticket 42):
 // a folder to trust, a permission such as an rm, or a question of its own.
@@ -79,6 +80,7 @@ export default function QuestionCard({
       {field >= 0 ? (
         <View style={styles.writeRow}>
           <TextInput
+            keyboardAppearance="dark"
             testID="question-input"
             style={styles.input}
             value={words}
@@ -131,7 +133,7 @@ function Choice({
       accessibilityLabel={option.detail ? `${option.label}, ${option.detail}` : option.label}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.option, (pressed || (disabled && !busy)) && styles.off]}
+      style={({ pressed }) => [styles.option, pressed && neon.edge, (pressed || (disabled && !busy)) && styles.off]}
     >
       {box ? (
         <Ionicons name={option.checked ? 'checkbox' : 'square-outline'} size={18} color={colors.accent} />
@@ -140,7 +142,7 @@ function Choice({
         <Text style={styles.label}>{option.label}</Text>
         {option.detail ? <Text style={styles.detail}>{option.detail}</Text> : null}
       </View>
-      {busy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+      {busy ? <NeonSpinner size="small" color={colors.accent} /> : null}
     </Pressable>
   );
 }
@@ -152,8 +154,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.inputBg,
     borderTopWidth: 1,
     borderTopColor: colors.accent,
+    ...neon.lit,
   },
-  heading: { color: colors.accent, fontSize: font.small, fontFamily: mono },
+  heading: { ...neon.text, color: colors.accent, fontSize: font.small, fontFamily: mono },
   asked: {
     maxHeight: 150,
     flexGrow: 0,
@@ -175,8 +178,8 @@ const styles = StyleSheet.create({
     paddingVertical: space.sm,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(94,177,255,0.12)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.accentFill,
   },
   off: { opacity: 0.45 },
   words: { flex: 1, gap: 2 },
@@ -202,5 +205,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.accent,
+    ...neon.lit,
   },
 });

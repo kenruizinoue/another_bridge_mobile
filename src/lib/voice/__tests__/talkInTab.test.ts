@@ -28,6 +28,7 @@ it('says what the tab asks, and why a message waits', () => {
   expect(spokenQuestion({ ...q, text: 'Ask Color\nWhich color?' })).toBe('Claude asks: Which color? Answer on the screen.');
   expect(spokenQuestion({ ...q, text: 'Bash command\nrm -rf x\nDo you want to proceed?' })).toMatch(/permission/);
   expect(spokenQuestion({ ...q, kind: 'trust', text: 'Trust this folder?' })).toMatch(/trust/);
+  expect(spokenHold('compacting')).toMatch(/compacting our conversation/);
   expect(spokenHold('draft')).toMatch(/unsent text/);
   expect(spokenHold('tab_busy')).toMatch(/queued/);
 });

@@ -13,7 +13,9 @@ import { EMPTY_LIST, newestPage, type TurnList } from './turnList';
 // chat in the same run needs no storage read at all.
 
 export const MAX_CACHED_CHATS = 20;
-const VERSION = 1;
+// 2: turns moved up when compactions got their own line (bridge ticket 48),
+// and an older copy would show some of them twice.
+const VERSION = 2;
 const CHAT_PREFIX = 'chat-cache:';
 const CHAT_INDEX_KEY = 'chat-cache-index'; // session ids, most recently opened first
 const SESSIONS_KEY = 'sessions-cache';

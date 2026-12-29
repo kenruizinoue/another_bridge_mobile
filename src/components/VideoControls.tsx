@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: space.md,
     paddingTop: space.xs,
-    backgroundColor: 'rgba(11,15,20,0.65)',
+    backgroundColor: colors.overMedia,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   time: { color: colors.textPrimary, fontSize: font.small, fontFamily: mono, minWidth: 34, textAlign: 'center' },

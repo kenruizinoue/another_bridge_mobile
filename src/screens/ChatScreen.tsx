@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   KeyboardAvoidingView,
@@ -18,7 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutgoingFile, OutgoingImage } from '../api/sessions';
 import type { SessionCard, Turn } from '../api/types';
 import ChatModePicker from '../components/ChatModePicker';
-import ChatStatusBar from '../components/ChatStatusBar';
+import ChatStatusBar, { terminalLabel } from '../components/ChatStatusBar';
 import Composer from '../components/Composer';
 import ConversationPill from '../components/ConversationPill';
 import GlassIconButton from '../components/GlassIconButton';
@@ -39,7 +38,8 @@ import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import type { SendHow } from '../lib/voice/conversationMachine';
 import { createTabTalk } from '../lib/voice/tabTalk';
 import { replyInTab, spokenHold, spokenQuestion, type SaidInTab } from '../lib/voice/talkInTab';
-import { colors, font, mono, space } from '../theme';
+import { NeonSpinner } from '../components/Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 // The list's props stay the same object between renders (1.13.0), so the
 // FlatList skips the redraw while text streams in. The live reply reaches
@@ -292,15 +292,17 @@ export default function ChatScreen({
     }
     // What the Mac tab asks comes first: only Ken can get it going again.
     const asked = chat.question;
-    const key = asked ? asked.id : chat.held;
+    const compacting = typeof chat.terminal?.compacting === 'string';
+    const key = asked ? asked.id : compacting ? 'compacting' : chat.held;
     if (!key || told.current.has(key)) return;
     told.current.add(key);
     conversation.announce(asked ? spokenQuestion(asked) : spokenHold(key));
-  }, [waitingReply, chat.held, chat.question, conversation]);
+  }, [waitingReply, chat.held, chat.question, chat.terminal, conversation]);
   const lastTool = chat.streamTools[chat.streamTools.length - 1];
+  const compactingLine = typeof chat.terminal?.compacting === 'string' ? terminalLabel(chat.terminal) : null;
   const talkWait = useMemo(
-    () => ({ queued: heldNow, activity: lastTool ? lastTool.label || lastTool.name : null }),
-    [heldNow, lastTool],
+    () => ({ queued: heldNow, activity: compactingLine ?? (lastTool ? lastTool.label || lastTool.name : null) }),
+    [heldNow, lastTool, compactingLine],
   );
 
   // Speak a finished reply: the watcher arms while the sent turn runs and
@@ -361,7 +363,7 @@ export default function ChatScreen({
   const listFooter = useMemo(
     () =>
       chat.loadingMore ? (
-        <ActivityIndicator color={colors.accent} style={styles.olderSpinner} />
+        <NeonSpinner color={colors.accent} style={styles.olderSpinner} />
       ) : !chat.hasMore && hasTurns ? (
         <Text style={styles.topMarker}>— start of conversation —</Text>
       ) : null,
@@ -442,7 +444,7 @@ export default function ChatScreen({
         <View style={styles.center}>
           {chat.restoring ? null : (
             <>
-              <ActivityIndicator color={colors.accent} />
+              <NeonSpinner color={colors.accent} />
               <Text style={styles.dim}>Loading conversation…</Text>
             </>
           )}
@@ -588,6 +590,7 @@ export default function ChatScreen({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   headerTitle: {
+    ...neon.text,
     color: colors.textPrimary,
     fontSize: font.title,
     fontWeight: '600',
@@ -620,14 +623,15 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(13,19,26,0.92)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.floating,
+    ...neon.edge,
   },
   jumpPillText: { color: colors.accent, fontSize: font.tiny, fontFamily: mono },
   olderSpinner: { marginVertical: 16 },
-  topMarker: { color: '#4a5666', fontSize: font.tiny, fontFamily: mono, textAlign: 'center', marginVertical: space.lg },
+  topMarker: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono, textAlign: 'center', marginVertical: space.lg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: space.sm },
   dim: { color: colors.textDim, fontSize: font.meta },
   errorTitle: { color: colors.error, fontSize: font.title, fontWeight: '600' },
-  errorMsg: { color: '#c0c9d4', fontSize: font.meta, textAlign: 'center' },
+  errorMsg: { color: colors.textBody, fontSize: font.meta, textAlign: 'center' },
 });

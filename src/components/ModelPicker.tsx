@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { fetchModels, type ModelRef } from '../api/sessions';
-import { colors, font, mono, space } from '../theme';
+import { NeonRing, NeonSpinner } from './Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 // The model chip and its sheet (ticket 39). The chip names the model the
 // session runs on; after a pick it shows "Opus 5.6 → Sonnet 5.5" until a
@@ -102,8 +103,9 @@ export default function ModelPicker({
                     accessibilityRole="radio"
                     accessibilityState={{ checked: active }}
                     onPress={() => void pick(m)}
-                    style={[styles.row, active && styles.rowActive]}
+                    style={[styles.row, active && neon.picked]}
                   >
+                    {active ? <NeonRing frame="lit" corner={10} /> : null}
                     <Ionicons
                       name={active ? 'radio-button-on' : 'radio-button-off'}
                       size={17}
@@ -111,7 +113,7 @@ export default function ModelPicker({
                     />
                     <Text style={[styles.rowLabel, active && styles.rowLabelActive]}>{m.label}</Text>
                     {saving === m.id ? (
-                      <ActivityIndicator size="small" color={colors.accent} />
+                      <NeonSpinner size="small" color={colors.accent} />
                     ) : m.id === current.id ? (
                       <Text style={styles.rowMeta}>in use</Text>
                     ) : m.id === next?.id ? (
@@ -121,7 +123,7 @@ export default function ModelPicker({
                 );
               })
             ) : error ? null : (
-              <ActivityIndicator color={colors.accent} style={styles.loading} />
+              <NeonSpinner color={colors.accent} style={styles.loading} />
             )}
             {error ? (
               <Text style={styles.error} testID="model-error">
@@ -147,19 +149,19 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(94,177,255,0.12)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.accentFill,
   },
   pressed: { opacity: 0.6 },
   chipText: { color: colors.accent, fontSize: font.tiny, fontFamily: mono, flexShrink: 1 },
   overlay: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.55)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.backdrop },
   panel: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    ...neon.sheet,
     padding: space.xl,
     paddingBottom: 34,
     gap: space.sm,
@@ -176,7 +178,6 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.inputBg,
   },
-  rowActive: { borderColor: 'rgba(94,177,255,0.55)', backgroundColor: 'rgba(94,177,255,0.12)' },
   rowLabel: { flex: 1, color: colors.textBody, fontSize: font.h3 },
   rowLabelActive: { color: colors.accent, fontWeight: '600' },
   rowMeta: { color: colors.textDim, fontSize: font.tiny, fontFamily: mono },

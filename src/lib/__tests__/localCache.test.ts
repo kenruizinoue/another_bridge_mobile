@@ -107,9 +107,9 @@ describe('chats', () => {
     await AsyncStorage.setItem('chat-cache:v0', JSON.stringify({ v: 0, turns: [turn(1)], nextBefore: null, hasMore: false }));
     await AsyncStorage.setItem(
       'chat-cache:bad',
-      JSON.stringify({ v: 1, turns: [{ ...turn(1), role: 'robot' }], nextBefore: null, hasMore: false }),
+      JSON.stringify({ v: 2, turns: [{ ...turn(1), role: 'robot' }], nextBefore: null, hasMore: false }),
     );
-    await AsyncStorage.setItem('chat-cache:paging', JSON.stringify({ v: 1, turns: [turn(1)], nextBefore: 'x', hasMore: false }));
+    await AsyncStorage.setItem('chat-cache:paging', JSON.stringify({ v: 2, turns: [turn(1)], nextBefore: 'x', hasMore: false }));
     expect(await loadCachedChat('old')).toBeNull();
     expect(await loadCachedChat('v0')).toBeNull();
     expect(await loadCachedChat('bad')).toBeNull();
@@ -155,9 +155,16 @@ describe('session list', () => {
   it('ignores a corrupt or old-format list', async () => {
     await AsyncStorage.setItem('sessions-cache', '[[[');
     expect(await loadCachedSessions()).toBeNull();
-    await AsyncStorage.setItem('sessions-cache', JSON.stringify({ v: 1, sessions: [{ session_id: 'a' }] }));
+    await AsyncStorage.setItem('sessions-cache', JSON.stringify({ v: 2, sessions: [{ session_id: 'a' }] }));
     expect(await loadCachedSessions()).toBeNull();
     await AsyncStorage.setItem('sessions-cache', JSON.stringify([card('a')]));
     expect(await loadCachedSessions()).toBeNull();
   });
+});
+
+it('a chat saved before compactions had their line is read again from the Mac', async () => {
+  await AsyncStorage.setItem('chat-cache:old', JSON.stringify({ v: 1, turns: [turn(1)], nextBefore: null, hasMore: false }));
+  await AsyncStorage.setItem('chat-cache:new', JSON.stringify({ v: 2, turns: [turn(1)], nextBefore: null, hasMore: false }));
+  expect(await loadCachedChat('old')).toBeNull();
+  expect(await loadCachedChat('new')).not.toBeNull();
 });

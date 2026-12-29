@@ -5,6 +5,8 @@ import {
   setAudioModeAsync,
   type RecordingOptions,
 } from 'expo-audio';
+import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
+import { getMusicMode, talkSession } from '../voice/music';
 
 /**
  * 16 kHz mono WAV recording options. WAV is required so the on-device
@@ -54,13 +56,36 @@ export async function configureRecordingAudioSession(): Promise<void> {
  * when the screen locks, so a reply still plays and the mic still opens
  * with the phone in a pocket.
  */
-export async function configureTalkAudioSession(): Promise<void> {
+export function configureTalkAudioSession(): Promise<void> {
+  // One at a time: talk mode's start and its mic both ask for it.
+  const next = settingUp.then(setUpTalk);
+  settingUp = next.catch(() => {});
+  return next;
+}
+let settingUp: Promise<void> = Promise.resolve();
+
+async function setUpTalk(): Promise<void> {
+  const music = await getMusicMode();
+  const session = talkSession(music);
+  if (music !== 'off') {
+    // Setting it again would make Bluetooth and the music stutter.
+    const now = ExpoSpeechRecognitionModule.getAudioSessionCategoryAndOptionsIOS();
+    if (
+      now.category === session.category &&
+      now.categoryOptions.length === session.categoryOptions.length &&
+      session.categoryOptions.every((o) => now.categoryOptions.includes(o))
+    ) {
+      return;
+    }
+  }
   await setAudioModeAsync({
     allowsRecording: true,
     playsInSilentMode: true,
-    interruptionMode: 'doNotMix',
+    interruptionMode: music === 'off' ? 'doNotMix' : 'duckOthers',
     shouldRouteThroughEarpiece: false,
     shouldPlayInBackground: true,
     allowsBackgroundRecording: true,
   });
+  // expo-audio always takes the Bluetooth mic, so the exact one comes last.
+  if (music !== 'off') ExpoSpeechRecognitionModule.setCategoryIOS(session);
 }

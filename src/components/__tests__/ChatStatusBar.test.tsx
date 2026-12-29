@@ -108,3 +108,13 @@ it('a terminal tab that is open but quiet shows nothing', async () => {
   await render(<ChatStatusBar {...base} terminal={{ open: true, busy: false, active: false, agents: 0 }} />);
   expect(screen.queryByText(/terminal/)).toBeNull();
 });
+
+it('says that the Mac tab is compacting, and for how long, also after a send', async () => {
+  const terminal = { open: true, busy: true, active: true, agents: 0, compacting: '14s' };
+  const { rerender } = await render(<ChatStatusBar {...base} terminal={terminal} />);
+  expect(screen.getByText('compacting the conversation… 14s')).toBeOnTheScreen();
+  await rerender(<ChatStatusBar {...base} syncing terminal={{ ...terminal, compacting: '' }} />);
+  expect(screen.getByText('compacting the conversation…')).toBeOnTheScreen();
+  await rerender(<ChatStatusBar {...base} terminal={{ ...terminal, compacting: null }} />);
+  expect(screen.getByText('working in the Mac terminal')).toBeOnTheScreen();
+});

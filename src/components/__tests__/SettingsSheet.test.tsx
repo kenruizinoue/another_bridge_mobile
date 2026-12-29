@@ -233,3 +233,11 @@ it('a missing Parakeet model says Apple writes, and a tap downloads it', async (
   await fireEvent.press(screen.getByTestId('parakeet-retry'));
   await waitFor(() => expect(screen.getByTestId('parakeet-retry')).toHaveTextContent(/download failed/));
 });
+
+it('music in talk mode is off until picked, and says what each mic means', async () => {
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  expect(screen.getByTestId('music-hint')).toHaveTextContent(/stops the music/);
+  await fireEvent.press(screen.getByTestId('music-phoneMic'));
+  expect(await AsyncStorage.getItem('talk-music')).toBe('phoneMic');
+  expect(screen.getByTestId('music-hint')).toHaveTextContent(/keep the iPhone near you/);
+});

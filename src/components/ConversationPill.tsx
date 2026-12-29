@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ConversationState } from '../lib/voice/conversationMachine';
 import type { EngineStatus } from '../lib/voice/engineStatus';
 import { captionPage } from '../lib/voice/captionPage';
-import { colors, font, mono, space } from '../theme';
+import { NeonRing, NeonSpinner } from './Neon';
+import { colors, font, glowOf, mono, space, textGlowOf } from '../theme';
 import GlassIconButton from './GlassIconButton';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -202,9 +203,10 @@ export default function ConversationPill({
         accessibilityRole={tappable ? 'button' : undefined}
         accessibilityLabel={title}
         accessibilityLiveRegion="polite"
-        style={[styles.pill, { borderColor: v.color }]}
+        style={[styles.pill, glowOf(v.color), { borderColor: `${v.color}66` }]}
         onPress={tappable ? onInterrupt : undefined}
       >
+        <NeonRing light="track" tint={v.color} corner={18} seconds={2.2} inset={-1.5} />
         <View style={styles.steps}>
           {STEPS.map((name, i) => (
             <View key={name} style={styles.step}>
@@ -216,15 +218,15 @@ export default function ConversationPill({
           <GlassIconButton name="close" onPress={onExit} size={30} testID="conversation-exit" label="Leave talk mode" />
         </View>
         <View style={styles.row}>
-          <View style={[styles.badge, { backgroundColor: `${v.color}22` }]}>
+          <View style={[styles.badge, { backgroundColor: `${v.color}22` }, glowOf(v.color)]}>
             {v.icon === 'spinner' ? (
-              <ActivityIndicator size="small" color={v.color} />
+              <NeonSpinner size="small" color={v.color} />
             ) : (
               <Ionicons name={v.icon} size={22} color={v.color} />
             )}
           </View>
           <View style={styles.body}>
-            <Text style={[styles.title, { color: v.color }]} testID="talk-title">
+            <Text style={[styles.title, textGlowOf(v.color), { color: v.color }]} testID="talk-title">
               {title}
             </Text>
             {detail}
@@ -251,7 +253,7 @@ export default function ConversationPill({
               accessibilityLabel="Send now"
               onPress={onSendNow}
               hitSlop={10}
-              style={({ pressed }) => [styles.send, { backgroundColor: v.color }, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.send, glowOf(v.color), { backgroundColor: v.color }, pressed && styles.pressed]}
             >
               <Ionicons name="arrow-up" size={28} color={colors.bg} />
             </Pressable>
@@ -314,7 +316,7 @@ function BigButton({ id, icon, text, label, color, onPress }: { id: string; icon
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [styles.big, { backgroundColor: color }, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.big, glowOf(color), { backgroundColor: color }, pressed && styles.pressed]}
     >
       <Ionicons name={icon} size={24} color={colors.bg} />
       <Text style={styles.bigText}>{text}</Text>
@@ -355,7 +357,7 @@ const styles = StyleSheet.create({
   wordNow: { color: colors.bg, backgroundColor: colors.talk },
   said: { color: colors.textBody, fontSize: font.body, fontFamily: mono },
   hint: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
-  problem: { color: '#e0b34d', fontSize: font.tiny, fontFamily: mono },
+  problem: { color: colors.warn, fontSize: font.tiny, fontFamily: mono },
   bars: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 24 },
   bar: { width: 5, borderRadius: 3 },
   track: { height: 3, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden' },

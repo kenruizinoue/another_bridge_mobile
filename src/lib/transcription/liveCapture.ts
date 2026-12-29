@@ -1,15 +1,11 @@
 // Talk mode's mic with the words written while Ken talks (1.20.0), through
 // Apple's recognizer on the phone. It also records the turn to a file, so a
 // turn it couldn't write down goes to the normal transcription.
-import {
-  AVAudioSessionCategory,
-  AVAudioSessionCategoryOptions,
-  AVAudioSessionMode,
-  ExpoSpeechRecognitionModule,
-} from 'expo-speech-recognition';
+import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { ensureApplePermission } from './appleTranscriber';
 import { createLiveText } from './liveText';
 import { checkWriting } from '../voice/engineStatus';
+import { getMusicMode, talkSession } from '../voice/music';
 
 /** The mic has to be open within this long. */
 export const START_WAIT_MS = 2500;
@@ -52,8 +48,9 @@ export const liveIsFinal = async () => (await checkWriting()).name === 'Apple';
 /** The library sends -2..10 for -60..0 dBFS. */
 export const dbFromVolume = (value: number) => (value + 2) * 5 - 60;
 
-export const startLive: StartLive = (language, on, { overVoice = false } = {}) =>
-  new Promise((resolve, reject) => {
+export const startLive: StartLive = async (language, on, { overVoice = false } = {}) => {
+  const music = await getMusicMode();
+  return new Promise((resolve, reject) => {
     const live = createLiveText();
     let level: number | undefined;
     let uri: string | null = null;
@@ -141,16 +138,10 @@ export const startLive: StartLive = (language, on, { overVoice = false } = {}) =
         requiresOnDeviceRecognition: true,
         iosTaskHint: 'dictation',
         // The same session talk mode already set, so nothing switches.
-        iosCategory: {
-          category: AVAudioSessionCategory.playAndRecord,
-          categoryOptions: [
-            AVAudioSessionCategoryOptions.defaultToSpeaker,
-            AVAudioSessionCategoryOptions.allowBluetooth,
-          ],
-          mode: AVAudioSessionMode.default,
-        },
+        iosCategory: talkSession(music),
         volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
-        ...(overVoice && { iosVoiceProcessingEnabled: true }),
+        // Headphones need no echo cancelling, and it would push the music down.
+        ...(overVoice && music === 'off' && { iosVoiceProcessingEnabled: true }),
         // One name, so recordings never pile up.
         recordingOptions: overVoice ? undefined : {
           persist: true,
@@ -164,3 +155,4 @@ export const startLive: StartLive = (language, on, { overVoice = false } = {}) =
       finish();
     }
   });
+};

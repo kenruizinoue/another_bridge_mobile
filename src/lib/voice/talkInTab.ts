@@ -42,6 +42,8 @@ export function spokenHold(held: string): string {
     case 'no_tab':
     case 'unconfirmed':
       return "I couldn't get that into the Mac tab. Look at the screen.";
+    case 'compacting':
+      return "I'm compacting our conversation to make room. This can take a minute or two, then I'll go on.";
     case 'background':
       return 'A job is still running in the Mac tab, so your message waits for it.';
     default:

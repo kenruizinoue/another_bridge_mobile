@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Turn } from '../api/types';
-import { colors, font, mono, space } from '../theme';
+import { colors, font, mono, neon, space, textGlowOf } from '../theme';
 import Markdown from './Markdown';
 import ToolLines from './ToolLines';
 import { stripVoiceSuffix } from '../lib/voice/speechReply';
@@ -60,8 +60,8 @@ export default memo(TurnRow);
 const styles = StyleSheet.create({
   turn: { marginBottom: space.lg + 2 },
   role: { fontSize: font.small, fontFamily: mono, marginBottom: space.xs },
-  roleUser: { color: colors.user },
-  roleAssistant: { color: colors.accent },
+  roleUser: { ...textGlowOf(colors.user), color: colors.user },
+  roleAssistant: { ...neon.text, color: colors.accent },
   userText: { color: colors.textBody, fontSize: font.body, lineHeight: 20, fontFamily: mono },
   inlineTools: { marginTop: space.sm },
   toolFallback: { color: colors.tool, fontSize: font.small, fontFamily: mono, fontStyle: 'italic' },

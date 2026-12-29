@@ -322,7 +322,7 @@ export function parseMarkdown(src: string): Block[] {
       i++;
     }
     const joined = para.join(' ');
-    const spoken = joined.trimStart().match(/^SPEECH:\s*(.*)$/);
+    const spoken = joined.trimStart().match(/^SPEECH(?: UPDATE)?:\s*(.*)$/);
     blocks.push(
       spoken
         ? { type: 'spoken', inlines: parseInline(spoken[1]) }

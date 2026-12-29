@@ -13,7 +13,8 @@ export function stripVoiceSuffix(text: string): string {
   return text.replace(LEGACY_SUFFIX, '');
 }
 
-const MARKER = 'SPEECH:';
+/** The answer, or an update while Claude still works (1.30.0). */
+const MARKER = /^SPEECH( UPDATE)?:/;
 
 /**
  * The spoken paragraphs in a reply: each starts with "SPEECH:" outside code
@@ -21,14 +22,15 @@ const MARKER = 'SPEECH:';
  * false for a paragraph the stream may still be writing (no blank line or
  * fence after it yet).
  */
-export function speechParagraphs(text: string): { text: string; complete: boolean }[] {
-  const out: { text: string; complete: boolean }[] = [];
+export function speechParagraphs(text: string): { text: string; complete: boolean; update: boolean }[] {
+  const out: { text: string; complete: boolean; update: boolean }[] = [];
+  let update = false;
   let inFence = false;
   let current: string[] | null = null;
   const close = (complete: boolean) => {
     if (current) {
       const joined = current.join(' ').replace(/\s+/g, ' ').trim();
-      if (joined) out.push({ text: joined, complete });
+      if (joined) out.push({ text: joined, complete, update });
     }
     current = null;
   };
@@ -40,9 +42,11 @@ export function speechParagraphs(text: string): { text: string; complete: boolea
       continue;
     }
     if (inFence) continue;
-    if (line.startsWith(MARKER)) {
+    const marker = MARKER.exec(line);
+    if (marker) {
       close(true);
-      current = [line.slice(MARKER.length)];
+      update = !!marker[1];
+      current = [line.slice(marker[0].length)];
     } else if (current) {
       if (!line) close(true);
       else current.push(line);
@@ -54,7 +58,7 @@ export function speechParagraphs(text: string): { text: string; complete: boolea
 
 /** The full spoken summary of a finished reply, or null when absent. */
 export function parseSpeechMarker(reply: string): string | null {
-  const parts = speechParagraphs(reply).map((p) => p.text);
+  const parts = speechParagraphs(reply).filter((p) => !p.update).map((p) => p.text);
   return parts.length ? parts.join(' ') : null;
 }
 
@@ -70,7 +74,7 @@ function sayableSentences(reply: string): string[] {
     .split('\n')
     .map((l) => l.trim())
     // Headings, tables, quotes and list items are for the eye.
-    .filter((l) => l && !/^(#|\||>|[-*+]\s|\d+[.)]\s)/.test(l));
+    .filter((l) => l && !MARKER.test(l) && !/^(#|\||>|[-*+]\s|\d+[.)]\s)/.test(l));
   const text = lines.join(' ').replace(/\*\*|__|\*|_/g, '').replace(/\s+/g, ' ');
   const sentences = text.match(/[^.!?]+[.!?]+/g) ?? [];
   return sentences.map((s) => s.trim()).filter((s) => s && !HARD_TO_SAY.test(s));

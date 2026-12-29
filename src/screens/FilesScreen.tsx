@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { FileEntry } from '../api/files';
 import FileRow from '../components/FileRow';
 import FileViewer, { type FileActions } from '../components/FileViewer';
 import GlassIconButton from '../components/GlassIconButton';
 import useFileBrowser, { type FilesGateway } from '../hooks/useFileBrowser';
-import { colors, font, mono, space } from '../theme';
+import { NeonSpinner } from '../components/Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 // Browse the folders the bridge shares (ANOTHER_BRIDGE_FILE_ROOTS on the
 // Mac), newest first, and open a file in the viewer. Opens on a tapped
@@ -62,7 +63,7 @@ export default function FilesScreen({
         <FileViewer root={location.root} entry={viewing} fileActions={fileActions} onFullChange={setFull} />
       ) : files.loading ? (
         <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
+          <NeonSpinner color={colors.accent} />
           <Text style={styles.dim}>Loading…</Text>
         </View>
       ) : files.error ? (
@@ -138,7 +139,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingTop: space.xs,
   },
-  title: { color: colors.textPrimary, fontSize: font.title, fontWeight: '600', flex: 1 },
+  title: { ...neon.text, color: colors.textPrimary, fontSize: font.title, fontWeight: '600', flex: 1 },
   crumb: {
     color: colors.textFaint,
     fontSize: font.tiny,
@@ -152,14 +153,14 @@ const styles = StyleSheet.create({
   dim: { color: colors.textDim, fontSize: font.meta, textAlign: 'center', padding: space.md },
   hint: { color: colors.textFaint, fontSize: font.small, fontFamily: mono, textAlign: 'center' },
   errorTitle: { color: colors.error, fontSize: font.title, fontWeight: '600' },
-  errorMsg: { color: '#c0c9d4', fontSize: font.meta, textAlign: 'center' },
+  errorMsg: { color: colors.textBody, fontSize: font.meta, textAlign: 'center' },
   retry: {
     marginTop: space.sm,
     paddingHorizontal: space.xl,
     paddingVertical: space.sm,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.accentLine,
   },
   retryText: { color: colors.accent, fontSize: font.meta, fontFamily: mono },
 });

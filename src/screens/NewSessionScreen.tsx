@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -20,7 +19,8 @@ import ModelPicker from '../components/ModelPicker';
 import useAttachments, { MAX_FILES, MAX_IMAGES } from '../hooks/useAttachments';
 import useNewSession from '../hooks/useNewSession';
 import useVoiceInput from '../hooks/useVoiceInput';
-import { colors, font, mono, space } from '../theme';
+import { NeonSpinner } from '../components/Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -38,6 +38,7 @@ export default function NewSessionScreen({
   onCreated: (card: SessionCard) => void;
 }) {
   const [name, setName] = useState('');
+  const [focus, setFocus] = useState<'message' | 'name' | null>(null);
   const [draft, setDraft] = useState('');
   const [pickError, setPickError] = useState<string | null>(null);
   // The bridge's default until Ken picks (ticket 39). When it can't be
@@ -106,9 +107,9 @@ export default function NewSessionScreen({
           style={({ pressed }) => [styles.start, !canStart && styles.startDisabled, pressed && styles.pressed]}
         >
           {session.starting ? (
-            <ActivityIndicator size="small" color="#06121d" />
+            <NeonSpinner size="small" color={colors.onAccent} />
           ) : (
-            <Ionicons name="arrow-up" size={16} color={canStart ? '#06121d' : colors.textDim} />
+            <Ionicons name="arrow-up" size={16} color={canStart ? colors.onAccent : colors.textDim} />
           )}
           <Text style={[styles.startText, !canStart && styles.startTextDisabled]}>
             {session.starting ? 'Starting' : 'Start'}
@@ -125,6 +126,7 @@ export default function NewSessionScreen({
         >
           <Text style={styles.label}>First message</Text>
           <TextInput
+            keyboardAppearance="dark"
             testID="new-message"
             value={draft}
             onChangeText={setDraft}
@@ -136,7 +138,9 @@ export default function NewSessionScreen({
                   : 'What should Claude work on?'
             }
             placeholderTextColor={colors.textFaint}
-            style={styles.messageInput}
+            style={[styles.messageInput, focus === 'message' && styles.focused]}
+            onFocus={() => setFocus('message')}
+            onBlur={() => setFocus(null)}
             multiline
             autoFocus
             editable={!session.starting}
@@ -200,12 +204,15 @@ export default function NewSessionScreen({
 
           <Text style={[styles.label, styles.labelSpaced]}>Name (optional)</Text>
           <TextInput
+            keyboardAppearance="dark"
             testID="new-name"
             value={name}
             onChangeText={setName}
             placeholder="e.g. 2026/Nov/5 Errands"
             placeholderTextColor={colors.textFaint}
-            style={styles.nameInput}
+            style={[styles.nameInput, focus === 'name' && styles.focused]}
+            onFocus={() => setFocus('name')}
+            onBlur={() => setFocus(null)}
             autoCapitalize="none"
             autoCorrect={false}
             maxLength={120}
@@ -223,7 +230,7 @@ export default function NewSessionScreen({
 
           {session.starting ? (
             <View style={styles.status} testID="new-starting">
-              <ActivityIndicator color={colors.accent} />
+              <NeonSpinner color={colors.accent} />
               <Text style={styles.statusText}>Starting the session on the Mac…</Text>
             </View>
           ) : null}
@@ -269,13 +276,13 @@ function ActionPill({
         styles.pill,
         active && styles.pillActive,
         (disabled || busy) && styles.pillDisabled,
-        pressed && styles.pressed,
+        pressed && neon.edge,
       ]}
     >
       {busy ? (
-        <ActivityIndicator size="small" color={colors.accent} />
+        <NeonSpinner size="small" color={colors.accent} />
       ) : (
-        <Ionicons name={icon} size={16} color={active ? '#06121d' : disabled ? colors.textDim : colors.accent} />
+        <Ionicons name={icon} size={16} color={active ? colors.onAccent : disabled ? colors.textDim : colors.accent} />
       )}
       <Text style={[styles.pillText, active && styles.pillTextActive, disabled && styles.pillTextDisabled]}>
         {label}
@@ -297,7 +304,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
   },
-  title: { flex: 1, color: colors.textPrimary, fontSize: font.title, fontWeight: '600' },
+  title: { ...neon.text, flex: 1, color: colors.textPrimary, fontSize: font.title, fontWeight: '600' },
   start: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -306,9 +313,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     borderRadius: 18,
     backgroundColor: colors.accent,
+    ...neon.lit,
   },
-  startDisabled: { backgroundColor: 'rgba(125,138,153,0.14)' },
-  startText: { color: '#06121d', fontSize: font.body, fontWeight: '700' },
+  startDisabled: { boxShadow: undefined, backgroundColor: colors.off },
+  startText: { color: colors.onAccent, fontSize: font.body, fontWeight: '700' },
   startTextDisabled: { color: colors.textDim },
   pressed: { opacity: 0.6 },
   body: { padding: space.xl, paddingBottom: space.xl * 2 },
@@ -337,14 +345,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: 17,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(94,177,255,0.12)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.accentFill,
   },
-  pillActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  pillDisabled: { backgroundColor: 'rgba(125,138,153,0.10)', borderColor: 'rgba(125,138,153,0.25)' },
+  pillActive: { ...neon.lit, backgroundColor: colors.accent, borderColor: colors.accent },
+  pillDisabled: { backgroundColor: colors.off, borderColor: colors.offLine },
   pillText: { color: colors.accent, fontSize: font.body, fontWeight: '600' },
-  pillTextActive: { color: '#06121d' },
+  pillTextActive: { color: colors.onAccent },
   pillTextDisabled: { color: colors.textDim },
+  focused: { ...neon.edge, borderColor: colors.accent },
   nameInput: {
     height: 44,
     color: colors.textBody,

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { WebView } from 'react-native-webview';
@@ -16,7 +16,8 @@ import {
 } from '../api/files';
 import * as actions from '../lib/files/fileActions';
 import type { Size } from '../lib/media/rotation';
-import { colors, font, mono, space } from '../theme';
+import { NeonSpinner } from './Neon';
+import { colors, font, mono, neon, space } from '../theme';
 import Markdown from './Markdown';
 import MediaViewer from './MediaViewer';
 import VideoControls from './VideoControls';
@@ -292,7 +293,7 @@ function TextPane({
   if (content == null) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={colors.accent} />
+        <NeonSpinner color={colors.accent} />
       </View>
     );
   }
@@ -360,7 +361,7 @@ function PdfPane({
   if (uri == null) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={colors.accent} />
+        <NeonSpinner color={colors.accent} />
         <Text style={styles.dim}>Loading {entry.name}…</Text>
       </View>
     );
@@ -398,9 +399,9 @@ function ActionButton({
       accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [styles.action, disabled && !busy && styles.actionDisabled, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.action, disabled && !busy && styles.actionDisabled, pressed && neon.edge]}
     >
-      {busy ? <ActivityIndicator size="small" color={colors.accent} /> : <Ionicons name={icon} size={18} color={colors.accent} />}
+      {busy ? <NeonSpinner size="small" color={colors.accent} /> : <Ionicons name={icon} size={18} color={colors.accent} />}
       <Text style={styles.actionText}>{label}</Text>
     </Pressable>
   );
@@ -422,7 +423,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.sm,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.accentLine,
   },
   retryText: { color: colors.accent, fontSize: font.meta, fontFamily: mono },
   textContent: { padding: space.lg },
@@ -453,8 +454,8 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(94,177,255,0.12)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.accentFill,
   },
   actionDisabled: { opacity: 0.45 },
   pressed: { opacity: 0.6 },

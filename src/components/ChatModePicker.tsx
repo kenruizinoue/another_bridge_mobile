@@ -3,7 +3,8 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } f
 import { Ionicons } from '@expo/vector-icons';
 import type { AutoStatus } from '../api/sessions';
 import type { ChatMode } from '../lib/chatMode';
-import { colors, font, mono, space } from '../theme';
+import { NeonRing } from './Neon';
+import { colors, font, mono, neon, space } from '../theme';
 
 type Mode = { id: ChatMode; label: string; icon: React.ComponentProps<typeof Ionicons>['name']; about: string };
 
@@ -87,7 +88,8 @@ export default function ChatModePicker({
             {CHAT_MODES.map((m) => {
               const active = m.id === mode;
               return (
-                <View key={m.id} style={[styles.card, active && styles.cardActive]}>
+                <View key={m.id} style={[styles.card, active && neon.picked]}>
+                  {active ? <NeonRing frame="lit" corner={12} /> : null}
                   <Pressable
                     testID={`mode-${m.id}`}
                     accessibilityRole="radio"
@@ -181,8 +183,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
-    backgroundColor: 'rgba(94,177,255,0.12)',
+    borderColor: colors.accentLine,
+    backgroundColor: colors.accentFill,
   },
   pressed: { opacity: 0.6 },
   chipText: { color: colors.accent, fontSize: font.tiny, fontFamily: mono },
@@ -192,20 +194,19 @@ const styles = StyleSheet.create({
   answers: { maxHeight: 130, padding: space.md, borderTopWidth: 1, borderTopColor: colors.border },
   answer: { color: colors.textDim, fontSize: font.small, lineHeight: 17, paddingBottom: space.sm },
   overlay: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.55)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.backdrop },
   panel: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    ...neon.sheet,
     padding: space.xl,
     paddingBottom: 34,
     gap: space.md,
   },
   title: { color: colors.textPrimary, fontSize: font.h2, fontWeight: '700' },
   card: { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.inputBg },
-  cardActive: { borderColor: 'rgba(94,177,255,0.55)', backgroundColor: 'rgba(94,177,255,0.12)' },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md },
   rowText: { flex: 1, gap: 3 },
   label: { color: colors.textBody, fontSize: font.h3, fontWeight: '600' },

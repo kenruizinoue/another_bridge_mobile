@@ -1,8 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { SessionCard as Card } from '../api/types';
 import { relativeTime } from '../lib/time';
-import { colors, font, mono, space } from '../theme';
+import { colors, font, mono, neon, space } from '../theme';
 import { terminalLabel } from './ChatStatusBar';
+import { NeonRing, useTouchGlow } from './Neon';
 
 // One conversation card. Tapping opens the conversation view; a
 // long-press opens its actions (Open on Mac, Delete).
@@ -15,8 +16,13 @@ export default function SessionCard({
   onPress?: (card: Card) => void;
   onLongPress?: (card: Card) => void;
 }) {
+  const { on, touch } = useTouchGlow();
+  // Working in a Mac tab: the light keeps circling the card.
+  const working = !!card.terminal?.active;
+  const lit = working || on;
   return (
     <Pressable
+      {...touch}
       testID={`session-card-${card.session_id}`}
       onPress={() => onPress?.(card)}
       onLongPress={onLongPress ? () => onLongPress(card) : undefined}
@@ -24,7 +30,8 @@ export default function SessionCard({
       accessibilityHint={onLongPress ? 'Long-press for Open on Mac and Delete' : undefined}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
-      <Text style={styles.title} numberOfLines={2}>
+      <NeonRing light={lit ? 'card' : 'none'} corner={12} line={lit ? 2 : 1} halo={lit ? 0.6 : 0} />
+      <Text style={[styles.title, working && neon.text, working && neon.room]} numberOfLines={2}>
         {card.title}
       </Text>
 
@@ -44,11 +51,11 @@ export default function SessionCard({
         </Text>
       ) : null}
 
-      {card.terminal?.active ? (
+      {card.terminal && working ? (
         // Working in a terminal tab right now: a message sent from the
         // phone waits until it's done, so check here before asking.
         <View style={styles.terminalRow} testID={`session-terminal-${card.session_id}`}>
-          <View style={styles.terminalDot} />
+          <View style={[styles.terminalDot, neon.lit]} />
           <Text style={styles.terminalText} numberOfLines={1}>
             {terminalLabel(card.terminal)}
           </Text>
@@ -64,7 +71,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: space.lg,
     marginHorizontal: space.lg,
-    marginVertical: 6,
+    marginVertical: 7,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -73,9 +80,9 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', marginTop: space.sm },
   project: { color: colors.accent, fontSize: font.meta, fontWeight: '500', maxWidth: '55%' },
   meta: { color: colors.textDim, fontSize: font.meta },
-  dot: { color: '#3a4757', fontSize: font.meta, marginHorizontal: 6 },
+  dot: { color: colors.textFaint, fontSize: font.meta, marginHorizontal: 6 },
   cwd: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono, marginTop: space.sm },
   terminalRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: space.sm },
   terminalDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent },
-  terminalText: { color: colors.accent, fontSize: font.meta, fontFamily: mono, flexShrink: 1 },
+  terminalText: { ...neon.text, color: colors.accent, fontSize: font.meta, fontFamily: mono, flexShrink: 1 },
 });

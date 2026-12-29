@@ -43,8 +43,12 @@ it('shows the running commands per session and every Claude process', async () =
   expect(await screen.findByText('shopify theme dev --store=kodama')).toBeOnTheScreen();
   expect(screen.getByTestId('processes-summary')).toHaveTextContent('1 command running in 1 session');
   expect(screen.getByText('29m 53s · 4.4% CPU · 2 processes')).toBeOnTheScreen();
-  expect(screen.getByText('Claude processes (2)')).toBeOnTheScreen();
-  expect(screen.getByText(/Mac tab · idle/)).toBeOnTheScreen();
+  expect(screen.getByText('Working now (1)')).toBeOnTheScreen();
+  expect(screen.getByText('Phone turn · working · open 42m 18s')).toBeOnTheScreen();
+  expect(screen.getByText('Open, not working (1)')).toBeOnTheScreen();
+  expect(screen.getByText('Mac tab · idle · open 1m 30s')).toBeOnTheScreen();
+  expect(screen.getByTestId('tile-working')).toHaveTextContent('1working');
+  expect(screen.getByTestId('tile-open')).toHaveTextContent('2open');
 });
 
 it('says when nothing runs', async () => {

@@ -57,8 +57,8 @@ it('a spoken paragraph can wrap over several lines', () => {
 });
 
 it('a paragraph still streaming is marked incomplete', () => {
-  expect(speechParagraphs('SPEECH: Half a sent')).toEqual([{ text: 'Half a sent', complete: false }]);
-  expect(speechParagraphs('SPEECH: Done.\n\nRest')).toEqual([{ text: 'Done.', complete: true }]);
+  expect(speechParagraphs('SPEECH: Half a sent')).toEqual([{ text: 'Half a sent', complete: false, update: false }]);
+  expect(speechParagraphs('SPEECH: Done.\n\nRest')).toEqual([{ text: 'Done.', complete: true, update: false }]);
 });
 
 it('without a spoken paragraph it says the plain sentences, never code or formulas', () => {
@@ -101,4 +101,14 @@ it('send errors are said with what to do next', () => {
   expect(spokenSendError('Network request failed')).toMatch(/can't reach the Mac/);
   expect(spokenSendError('401 Unauthorized')).toMatch(/key/);
   expect(spokenSendError('boom')).toMatch(/didn't send/);
+});
+
+it('an update is read aloud but never counts as the answer', () => {
+  const reply = 'SPEECH UPDATE: Starting now.\n\nReading.\n\nSPEECH: Done.\n\nMore';
+  expect(speechParagraphs(reply).map((p) => [p.text, p.update])).toEqual([
+    ['Starting now.', true],
+    ['Done.', false],
+  ]);
+  expect(parseSpeechMarker(reply)).toBe('Done.');
+  expect(spokenFallback('SPEECH UPDATE: Starting now.\n\nAll tests pass.', 0)).toBe('All tests pass.');
 });

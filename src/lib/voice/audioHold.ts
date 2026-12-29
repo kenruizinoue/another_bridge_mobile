@@ -4,6 +4,8 @@
 // it right after. Outside talk mode the default stays, so music resumes
 // after a voice preview.
 import { setIsAudioActiveAsync } from 'expo-audio';
+import { configureTalkAudioSession } from '../transcription/recording';
+import { getMusicMode } from './music';
 
 let held = false;
 
@@ -12,6 +14,8 @@ export const audioHeld = () => held;
 export async function holdAudio(on: boolean): Promise<void> {
   held = on;
   if (on) {
+    // Before the audio goes on, or iOS stops the music.
+    if ((await getMusicMode()) !== 'off') await configureTalkAudioSession().catch(() => {});
     await setIsAudioActiveAsync(true).catch(() => {}); // the mic's own start reports a problem
     return;
   }

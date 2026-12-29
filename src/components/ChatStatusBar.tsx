@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HoldReason, SyncedHold, TabQuestion } from '../api/sessions';
 import type { TerminalInfo } from '../api/types';
 import QuestionCard from './QuestionCard';
+import { NeonLine, NeonSpinner } from './Neon';
 import { colors, font, mono, space } from '../theme';
 
 // The strip above the composer: queued messages waiting on the Mac, the
@@ -79,6 +80,9 @@ function joinNames(names: string[]): string {
 // "working in the Mac terminal, 2 agents running"
 export function terminalLabel(terminal: TerminalInfo): string {
   const agents = terminal.agents === 1 ? '1 agent running' : `${terminal.agents} agents running`;
+  if (typeof terminal.compacting === 'string') {
+    return `compacting the conversation…${terminal.compacting ? ` ${terminal.compacting}` : ''}`;
+  }
   if (terminal.waiting) return 'Claude is waiting for an answer in the Mac tab';
   return terminal.agents > 0 ? `working in the Mac terminal, ${agents}` : 'working in the Mac terminal';
 }
@@ -122,6 +126,7 @@ export default function ChatStatusBar({
 }) {
   const asked = !offline && !typing && onAnswer ? question : null;
   const syncedHold = !asked && !offline && !typing && queued.length > 0 && isSyncedHold(held) ? held : null;
+  const compacting = typeof terminal?.compacting === 'string';
   const waiting = queued.length > 0 && !!held && !sending && !live;
   return (
     <>
@@ -146,7 +151,7 @@ export default function ChatStatusBar({
           ) : null}
           <View style={styles.syncedRow}>
             {!syncedHold || MOVES_ALONE.includes(syncedHold) ? (
-              <ActivityIndicator size="small" color={colors.accent} />
+              <NeonSpinner size="small" color={colors.accent} />
             ) : (
               <Ionicons name="alert-circle-outline" size={16} color={colors.accent} />
             )}
@@ -159,9 +164,12 @@ export default function ChatStatusBar({
         // Persists until the run truly finishes (the `done` event, or
         // catch-up seeing running=false AND the queue empty).
         <View style={styles.bar}>
-          <ActivityIndicator size="small" color={colors.accent} />
+          <NeonLine />
+          <NeonSpinner size="small" color={colors.accent} />
           <Text style={styles.workingText}>
-            {workingLabel({ queued: queued.length, sending, live, streaming, offline, held, heldBy })}
+            {compacting && !offline
+              ? terminalLabel(terminal)
+              : workingLabel({ queued: queued.length, sending, live, streaming, offline, held, heldBy })}
           </Text>
           {waiting && onSendAnyway ? (
             <Pressable
@@ -178,7 +186,8 @@ export default function ChatStatusBar({
         // A terminal tab is working on this session. New messages wait in
         // the bridge's queue until it's done, and its replies show here.
         <View style={styles.bar}>
-          <ActivityIndicator size="small" color={colors.textDim} />
+          <NeonLine />
+          <NeonSpinner size="small" />
           <Text style={styles.workingText}>
             {offline ? 'can’t reach the Mac, checking again…' : terminalLabel(terminal)}
           </Text>
@@ -232,7 +241,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(94,177,255,0.35)',
+    borderColor: colors.accentLine,
   },
   sendAnywayText: { color: colors.accent, fontSize: font.small, fontFamily: mono },
   errorText: { color: colors.error, fontSize: font.small, fontFamily: mono, flex: 1 },
