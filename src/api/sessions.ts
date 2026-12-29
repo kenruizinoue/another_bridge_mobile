@@ -65,6 +65,30 @@ export type ResumeStatus = {
   // Missing on bridges without Synced mode (ticket 40). `screen` = what the
   // tab shows while a message waits on a question there.
   synced?: { screen: string | null };
+  // What the Mac tab asks right now (missing before bridge ticket 41).
+  question?: TabQuestion | null;
+  // Automatic mode (missing before bridge ticket 42).
+  auto?: AutoStatus;
+};
+
+// The bridge answers the Mac tab's questions by itself, and what it
+// answered. `refused` = a command it said no to.
+export type AutoAnswer = { at: number; asked: string; choice: string; refused: boolean };
+export type AutoStatus = { on: boolean; answers: AutoAnswer[] };
+
+// A question in the Mac tab. No options = the bridge can't read its choices.
+export type TabOption = {
+  label: string;
+  detail: string;
+  checked: boolean | null; // null: not a checkbox
+  typed: boolean; // takes an answer in Ken's own words
+};
+export type TabQuestion = {
+  id: string; // changes with the question, so an old tap is refused
+  kind: 'trust' | 'question';
+  text: string;
+  cut: boolean; // its beginning is above the tab's visible screen
+  options: TabOption[];
 };
 
 // The catch-up signal: is a resume running or are messages queued on the
@@ -72,6 +96,16 @@ export type ResumeStatus = {
 // polls this until BOTH running and queued are empty.
 export async function resumeStatus(sessionId: string): Promise<ResumeStatus> {
   return apiGet<ResumeStatus>(`/sessions/${sessionId}/resume/status`);
+}
+
+// Answer what the Mac tab asks. The bridge refuses it when the question
+// changed since it was shown.
+export async function answerQuestion(sessionId: string, questionId: string, choice: number, text = ''): Promise<void> {
+  await apiPost(`/sessions/${sessionId}/answer`, { question_id: questionId, choice, text });
+}
+
+export async function setAuto(sessionId: string, on: boolean): Promise<AutoStatus> {
+  return apiPost(`/sessions/${sessionId}/auto`, { on });
 }
 
 // The models the phone can pick, and the one new sessions start on.

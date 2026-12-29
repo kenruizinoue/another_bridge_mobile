@@ -277,6 +277,8 @@ export default function ChatScreen({
                 connectors={chat.connectors}
                 onPick={chat.setChatMode}
                 onConnectors={chat.setConnectors}
+                auto={chat.auto}
+                onAuto={chat.setAuto}
               />
             ) : null}
             {chat.model ? (
@@ -392,6 +394,9 @@ export default function ChatScreen({
           showQueueList={false}
           typing={typing}
           tabScreen={chat.tabScreen}
+          question={chat.question}
+          onAnswer={chat.answer}
+          auto={!!chat.auto?.on}
         />
         <QueueTray
           steers={chat.steers}

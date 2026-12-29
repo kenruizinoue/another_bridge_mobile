@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { HoldReason, SyncedHold } from '../api/sessions';
+import type { HoldReason, SyncedHold, TabQuestion } from '../api/sessions';
 import type { TerminalInfo } from '../api/types';
+import QuestionCard from './QuestionCard';
 import { colors, font, mono, space } from '../theme';
 
 // The strip above the composer: queued messages waiting on the Mac, the
@@ -97,6 +98,9 @@ export default function ChatStatusBar({
   showQueueList = true,
   typing = false,
   tabScreen = null,
+  question = null,
+  onAnswer,
+  auto = false,
 }: {
   queued: string[];
   sending: boolean;
@@ -112,8 +116,12 @@ export default function ChatStatusBar({
   showQueueList?: boolean; // false when QueueTray shows the queue (1.9.0)
   typing?: boolean; // a message is being typed into the Mac tab (Synced)
   tabScreen?: string | null; // what the Mac tab shows while it waits on Ken
+  question?: TabQuestion | null; // the same, with its choices (1.18.0)
+  onAnswer?: (choice: number, text?: string, instead?: string) => Promise<string | null>;
+  auto?: boolean; // automatic mode answers in a moment (1.19.0)
 }) {
-  const syncedHold = !offline && !typing && queued.length > 0 && isSyncedHold(held) ? held : null;
+  const asked = !offline && !typing && onAnswer ? question : null;
+  const syncedHold = !asked && !offline && !typing && queued.length > 0 && isSyncedHold(held) ? held : null;
   const waiting = queued.length > 0 && !!held && !sending && !live;
   return (
     <>
@@ -127,7 +135,9 @@ export default function ChatStatusBar({
         </View>
       ) : null}
 
-      {(typing || syncedHold) && !sending && !live ? (
+      {asked && onAnswer ? <QuestionCard question={asked} onAnswer={onAnswer} auto={auto} /> : null}
+
+      {asked ? null : (typing || syncedHold) && !sending && !live ? (
         <View style={styles.syncedBar} testID="synced-hold">
           {tabScreen && syncedHold ? (
             <Text style={styles.tabScreen} testID="synced-screen">

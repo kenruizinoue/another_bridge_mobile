@@ -9,6 +9,7 @@ import { loadChatMode, saveChatMode } from '../../lib/chatMode';
 import { clearMemoryCache } from '../../lib/localCache';
 
 jest.mock('../../api/sessions', () => ({
+  answerQuestion: jest.fn(),
   attachResumeStream: jest.fn(() => () => {}),
   enqueueResume: jest.fn(),
   fetchMessages: jest.fn(),
@@ -122,6 +123,30 @@ it('keeps reading the chat while the tab works, and slowly while it is quiet', a
   await act(async () => jest.advanceTimersByTimeAsync(3100));
   expect(m.fetchMessages.mock.calls.length).toBe(calls + 1);
   await unmount();
+});
+
+it('answers what the tab asks, and hands a refusal back', async () => {
+  const asks = (id: string) => ({
+    id, kind: 'question' as const, text: 'Delete it?', cut: false,
+    options: [{ label: 'Yes', detail: '', checked: null, typed: false }],
+  });
+  now = status({ terminal: { ...tab, waiting: true }, question: asks('q1') });
+  const { result } = await open();
+  expect(result.current.question?.id).toBe('q1');
+  m.answerQuestion.mockRejectedValueOnce(new Error('changed'));
+  now = status({ terminal: { ...tab, waiting: true }, question: asks('q2') });
+  let refused: string | null = null;
+  await act(async () => {
+    refused = await result.current.answer(0);
+  });
+  expect(m.answerQuestion).toHaveBeenCalledWith('sid', 'q1', 0, undefined);
+  expect(refused).toBe('changed');
+  expect(result.current.question?.id).toBe('q2');
+  now = status();
+  await act(async () => {
+    expect(await result.current.answer(0)).toBeNull();
+  });
+  expect(result.current.question).toBeNull();
 });
 
 describe('Phone mode with the chat open in a Mac tab', () => {

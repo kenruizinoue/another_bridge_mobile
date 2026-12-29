@@ -139,6 +139,8 @@ the bundle. After this pass:
 | 39 | See and pick the model | Done (2026-12-25), installed 2026-12-25 |
 | 40 | Zoom, turn and full screen for photos and videos | Done (2026-12-26) |
 | 41 | Phone and Synced chat modes (1.17.0); the Mac tab label clears in seconds and never sticks (1.17.1) | Done (2026-12-28), installed 2026-12-28 |
+| 42 | Answer the Mac tab's questions from the phone (1.18.0) | Done (2026-12-28) |
+| 43 | Automatic mode, and a field for a custom answer (1.19.0) | Done (2026-12-28) |
 
 ## Phase 1: no secrets, safe by default
 

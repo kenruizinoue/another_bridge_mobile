@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.19.0] - 2026-12-28
+
+### Added
+
+- Automatic mode, a switch per chat behind the mode label, off by default:
+  what the Mac tab asks is answered without Ken, also with the app closed.
+  The label says "Auto" while it is on, and the sheet lists what was
+  answered. The bridge refuses commands that could wipe files or a disk and
+  tells Claude to find a safer way. Needs the bridge with its ticket 42.
+  Ticket 43.
+- The question card always has a field for Ken's own words: Claude's own
+  "Type something else", or on a permission a No with what to do instead.
+
+## [1.18.0] - 2026-12-28
+
+### Added
+
+- What the Mac tab asks can be answered from the phone: "Trust this
+  folder?" on a chat opened from here, a permission such as an rm, and
+  Claude's own questions, with checkboxes and a typed answer. The card shows
+  the whole question with its choices as buttons, in both chat modes. A tap
+  on a question that has changed since is refused. Needs the bridge with its
+  ticket 41. Ticket 42.
+
 ## [1.17.1] - 2026-12-28
 
 ### Fixed

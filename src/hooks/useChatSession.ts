@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import {
+  answerQuestion as apiAnswerQuestion,
   attachResumeStream,
   deleteQueued as apiDeleteQueued,
   editQueued as apiEditQueued,
@@ -19,15 +20,18 @@ import {
   runQueue as apiRunQueue,
   sendAllQueuedNow,
   sendQueuedNow,
+  setAuto as apiSetAuto,
   setQueueMode,
   stopSession,
   stopTurn,
+  type AutoStatus,
   type HoldReason,
   type ModelStatus,
   type OutgoingFile,
   type OutgoingImage,
   type QueueItem,
   type ResumeStatus,
+  type TabQuestion,
   type Steer,
   type SteerState,
 } from '../api/sessions';
@@ -166,6 +170,8 @@ export default function useChatSession(sessionId: string) {
   const [choice, setChoice] = useState<ChatModeChoice>(NO_CHOICE);
   const [syncedSupported, setSyncedSupported] = useState<boolean | null>(null);
   const [tabScreen, setTabScreen] = useState<string | null>(null);
+  const [question, setQuestion] = useState<TabQuestion | null>(null);
+  const [auto, setAutoStatus] = useState<AutoStatus | null>(null); // null: an older bridge
   const chatMode = effectiveMode(choice, !!syncedSupported, !!terminal?.open);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<QueueItem | null>(null);
@@ -223,9 +229,11 @@ export default function useChatSession(sessionId: string) {
     setModel(keepIfSame(s.model ?? null));
     setSyncedSupported(!!s.synced);
     setTabScreen(s.synced?.screen ?? null);
+    setQuestion(keepIfSame(s.question ?? null));
+    setAutoStatus(keepIfSame(s.auto ?? null));
     statusSeen.current = true;
     modeRef.current = effectiveMode(choiceRef.current, !!s.synced, !!s.terminal?.open);
-    followsTab.current = modeRef.current === 'synced' || !!s.terminal?.open;
+    followsTab.current = modeRef.current === 'synced' || !!s.terminal?.open || !!s.question;
     setSteers((local) => keepIfSame(mergeSteers(local, s.steers, s.running, hiddenSteers.current))(local));
   }, []);
 
@@ -443,7 +451,7 @@ export default function useChatSession(sessionId: string) {
         setSteers(emptied);
         // A terminal tab is working on this session: keep pulling the
         // transcript so its replies show up here too.
-        const tabWorks = !!(status.terminal?.active || status.terminal?.waiting);
+        const tabWorks = !!(status.terminal?.active || status.terminal?.waiting || status.question);
         pollIter.current = 0;
         if (followsTab.current) schedule(tabWorks ? TAB_BUSY_MS : TAB_QUIET_MS);
       }
@@ -768,6 +776,34 @@ export default function useChatSession(sessionId: string) {
     [catchUp],
   );
 
+  const setAuto = useCallback(
+    (on: boolean) => {
+      void act(async () => {
+        const next = await apiSetAuto(sessionId, on);
+        if (mounted.current) setAutoStatus(next);
+      });
+    },
+    [act, sessionId],
+  );
+
+  // Answer the Mac tab's question. The error comes back to its card.
+  // `instead`: sent to Claude in the tab after a No, what to do instead.
+  const answer = useCallback(
+    async (choice: number, text?: string, instead?: string): Promise<string | null> => {
+      if (!question) return null;
+      let failed: string | null = null;
+      try {
+        await apiAnswerQuestion(sessionId, question.id, choice, text);
+        if (instead) await enqueueResume(sessionId, instead, [], [], false, false, { synced: true });
+      } catch (e) {
+        failed = e instanceof Error ? e.message : String(e);
+      }
+      if (mounted.current) await catchUp();
+      return failed;
+    },
+    [catchUp, question, sessionId],
+  );
+
   // Stop the running turn, like Esc in the terminal. Queued messages wait
   // until runQueue, so they can be fixed first.
   // A phone turn is interrupted directly; a session working in a Mac tab
@@ -945,5 +981,9 @@ export default function useChatSession(sessionId: string) {
     setChatMode,
     setConnectors,
     tabScreen,
+    question,
+    answer,
+    auto,
+    setAuto,
   };
 }
