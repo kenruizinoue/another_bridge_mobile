@@ -50,29 +50,15 @@ export async function configureRecordingAudioSession(): Promise<void> {
 }
 
 /**
- * Barge-in monitor session: recording must COEXIST with the reply's
- * playback (doNotMix would silence it), so the interruption mode mixes.
- * Echo behavior with the speaker route is a device-validation item.
- */
-export async function configureBargeInAudioSession(): Promise<void> {
-  await setAudioModeAsync({
-    allowsRecording: true,
-    playsInSilentMode: true,
-    interruptionMode: 'mixWithOthers',
-    shouldRouteThroughEarpiece: false,
-  });
-}
-
-/**
  * Talk mode (ticket 38): like the recording session, but it keeps going
  * when the screen locks, so a reply still plays and the mic still opens
  * with the phone in a pocket.
  */
-export async function configureTalkAudioSession(monitor = false): Promise<void> {
+export async function configureTalkAudioSession(): Promise<void> {
   await setAudioModeAsync({
     allowsRecording: true,
     playsInSilentMode: true,
-    interruptionMode: monitor ? 'mixWithOthers' : 'doNotMix',
+    interruptionMode: 'doNotMix',
     shouldRouteThroughEarpiece: false,
     shouldPlayInBackground: true,
     allowsBackgroundRecording: true,

@@ -2,6 +2,7 @@
 // the whisper model download kick, and the version row.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import * as Speech from 'expo-speech';
 import SettingsSheet from '../SettingsSheet';
 import {
   getTranscribePreference,
@@ -127,6 +128,17 @@ it('close button calls onClose', async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
+it('lists the iPhone voices, and a tap picks one and lets him hear it', async () => {
+  const id = 'com.apple.voice.premium.en-US.Zoe';
+  (Speech.getAvailableVoicesAsync as jest.Mock).mockResolvedValue([
+    { identifier: id, name: 'Zoe (Premium)', language: 'en-US', quality: 'Default' },
+  ]);
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  await fireEvent.press(await screen.findByTestId(`apple-voice-${id}`));
+  expect(await AsyncStorage.getItem('speech-apple-voice:en')).toBe(id);
+  expect(Speech.speak).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ voice: id }));
+});
+
 it('shows the reply-voice tabs and persists a speech engine change', async () => {
   await render(<SettingsSheet visible onClose={jest.fn()} />);
   await waitFor(() => expect(screen.getByTestId('speech-device')).toBeOnTheScreen());
@@ -137,8 +149,8 @@ it('shows the reply-voice tabs and persists a speech engine change', async () =>
 it('barge-in toggle persists the preference', async () => {
   await render(<SettingsSheet visible onClose={jest.fn()} />);
   const toggle = await screen.findByTestId('barge-in-toggle');
-  await fireEvent(toggle, 'valueChange', true);
-  expect(await AsyncStorage.getItem('voice-barge-in')).toBe('true');
+  await fireEvent(toggle, 'valueChange', false);
+  expect(await AsyncStorage.getItem('voice-interrupt')).toBe('false');
 });
 
 it('neural tab lists voices and selecting one persists it', async () => {

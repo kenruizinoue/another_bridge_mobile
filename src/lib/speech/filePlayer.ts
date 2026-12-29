@@ -6,8 +6,8 @@ import { audioHeld } from '../voice/audioHold';
 import type { PlayFile } from './remoteSpeaker';
 import type { SpeakResult } from './types';
 
-export const expoFilePlayer: PlayFile = (uri, onFinish) => {
-  const player = createAudioPlayer(uri, { keepAudioSessionActive: audioHeld() });
+export const expoFilePlayer: PlayFile = (uri, onFinish, onProgress) => {
+  const player = createAudioPlayer(uri, { keepAudioSessionActive: audioHeld(), updateInterval: 100 });
   let settled = false;
 
   const settle = (result: SpeakResult) => {
@@ -25,6 +25,8 @@ export const expoFilePlayer: PlayFile = (uri, onFinish) => {
     if (status.didJustFinish) {
       sub.remove();
       settle('done');
+    } else if (status.playing && status.duration > 0) {
+      onProgress?.(Math.min(1, status.currentTime / status.duration));
     }
   });
   player.play();

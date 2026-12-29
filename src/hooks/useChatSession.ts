@@ -32,6 +32,7 @@ import {
   type QueueItem,
   type ResumeStatus,
   type TabQuestion,
+  type TalkStart,
   type Steer,
   type SteerState,
 } from '../api/sessions';
@@ -554,7 +555,7 @@ export default function useChatSession(sessionId: string) {
       images: OutgoingImage[],
       files: OutgoingFile[],
       restore: () => void,
-      options?: { voice?: boolean; mode?: SendMode; spoken?: boolean; onWay?: (synced: boolean) => void },
+      options?: { voice?: boolean; mode?: SendMode; spoken?: boolean; onWay?: (synced: boolean) => void; onTalk?: (talk: TalkStart | null) => void },
     ) => {
       if (!message && images.length === 0 && files.length === 0) return;
       setSendError(null);
@@ -587,7 +588,8 @@ export default function useChatSession(sessionId: string) {
         setSyncing(true);
         inFlight.current = true;
         try {
-          await enqueueResume(sessionId, typed, images, files, false, false, { synced: true, now: mode === 'now' });
+          const sent = await enqueueResume(sessionId, typed, images, files, false, false, { synced: true, now: mode === 'now' });
+          options?.onTalk?.(sent?.talk ?? null);
         } catch (e) {
           if (!mounted.current) return;
           inFlight.current = false;

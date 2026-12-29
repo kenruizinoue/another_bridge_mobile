@@ -104,6 +104,18 @@ export async function answerQuestion(sessionId: string, questionId: string, choi
   await apiPost(`/sessions/${sessionId}/answer`, { question_id: questionId, choice, text });
 }
 
+// Talk mode in Synced (bridge ticket 44). A voice message's number, and the
+// event after which its answer comes.
+export type TalkStart = { number: number; after: number };
+// `text` = the spoken part, or '' with the whole `reply` when there was
+// none; `upto` = the number of the last voice message it answers.
+export type TalkEvent = { id: number; text: string; upto: number; reply: string };
+
+/** Waits on the bridge until there is something to say (up to 20 s). */
+export async function fetchTalk(sessionId: string, after: number): Promise<{ known: boolean; events: TalkEvent[] }> {
+  return apiGet(`/sessions/${sessionId}/talk?after=${after}&wait=20`);
+}
+
 export async function setAuto(sessionId: string, on: boolean): Promise<AutoStatus> {
   return apiPost(`/sessions/${sessionId}/auto`, { on });
 }
@@ -129,7 +141,7 @@ export async function enqueueResume(
   voice = false,
   spoken = false, // talk mode (ticket 38): ask for a spoken answer first
   how: SendHow = {},
-): Promise<{ ok: boolean; session_id: string; queued: number }> {
+): Promise<{ ok: boolean; session_id: string; queued: number; talk?: TalkStart | null }> {
   return apiPost(`/sessions/${sessionId}/resume/queue`, {
     message,
     images,

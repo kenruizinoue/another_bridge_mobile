@@ -4,6 +4,12 @@
 // timers, or native modules. The hook (useVoiceConversation) owns those
 // side effects and the timers that feed events in.
 
+import { isJustStop } from './overVoice';
+
+/** What a message does to the work Claude is on: extra = added to it,
+ *  instead = Claude stops first. */
+export type SendHow = 'new' | 'extra' | 'instead';
+
 export type ConversationState =
   | 'idle'
   | 'listening'
@@ -17,15 +23,22 @@ export type ConversationEffect =
   | { kind: 'startCapture'; quiet?: boolean }
   | { kind: 'stopCapture' } // stop the recorder and transcribe the clip
   | { kind: 'abortCapture' } // stop and discard, no transcription
-  | { kind: 'send'; text: string }
+  | { kind: 'send'; text: string; how?: 'extra' | 'instead' }
+  | { kind: 'stopWork' } // Claude stops, like Esc at the Mac
   | { kind: 'speak'; text: string }
-  | { kind: 'stopSpeech' };
+  // keep: only what is being said now; the rest is still read later
+  | { kind: 'stopSpeech'; keep?: boolean };
 
 export function createConversationMachine() {
   let state: ConversationState = 'idle';
   let pendingTranscript: string | null = null;
+  // Ken talks while Claude works: to add something (1.23.0), or to say
+  // something instead (1.24.0).
+  let adding: false | 'extra' | 'instead' = false;
 
   return {
+    adding: () => adding,
+
     state: (): ConversationState => state,
     /** The transcript shown during the confirm window, if any. */
     transcript: (): string | null => pendingTranscript,
@@ -45,7 +58,32 @@ export function createConversationMachine() {
             : [];
       state = 'idle';
       pendingTranscript = null;
+      adding = false;
       return effects;
+    },
+
+    /** The Add button while Claude works: say something more. Claude keeps
+     *  working, and the wait for its answer goes on afterwards. */
+    addMore(): ConversationEffect[] {
+      if (state !== 'waitingReply') return [];
+      state = 'listening';
+      adding = 'extra';
+      return [{ kind: 'startCapture' }];
+    },
+
+    /** The Stop button while Claude works: it stops now, Ken talks next. */
+    stopWork(): ConversationEffect[] {
+      if (state !== 'waitingReply') return [];
+      state = 'listening';
+      return [{ kind: 'stopSpeech' }, { kind: 'stopWork' }, { kind: 'startCapture' }];
+    },
+
+    /** Never mind, nothing to add: back to waiting. */
+    dropAdding(): ConversationEffect[] {
+      if (!adding || state !== 'listening') return [];
+      adding = false;
+      state = 'waitingReply';
+      return [{ kind: 'abortCapture' }];
     },
 
     /** The silence detector saw the spoken turn end. */
@@ -58,6 +96,11 @@ export function createConversationMachine() {
     /** The silence detector gave up waiting for any speech. */
     onNoSpeech(): ConversationEffect[] {
       if (state !== 'listening') return [];
+      if (adding) {
+        adding = false;
+        state = 'waitingReply';
+        return [{ kind: 'abortCapture' }];
+      }
       return [{ kind: 'abortCapture' }, { kind: 'startCapture', quiet: true }];
     },
 
@@ -65,6 +108,11 @@ export function createConversationMachine() {
     onTranscript(text: string | null): ConversationEffect[] {
       if (state !== 'transcribing') return [];
       const cleaned = text?.trim() ?? '';
+      if (!cleaned && adding) {
+        adding = false;
+        state = 'waitingReply';
+        return [];
+      }
       if (!cleaned) {
         // Only noise: listen again without the chime, so a loud room or a
         // car doesn't chime over and over.
@@ -81,8 +129,14 @@ export function createConversationMachine() {
       if (state !== 'confirming' || pendingTranscript === null) return [];
       const text = pendingTranscript;
       pendingTranscript = null;
+      const how = adding;
+      adding = false;
+      if (how && isJustStop(text)) {
+        state = 'listening';
+        return [{ kind: 'stopWork' }, { kind: 'startCapture' }];
+      }
       state = 'waitingReply';
-      return [{ kind: 'send', text }];
+      return [{ kind: 'send', text, ...(how && { how }) }];
     },
 
     /** User rejected the transcript: retake the turn. */
@@ -123,16 +177,15 @@ export function createConversationMachine() {
       return [{ kind: 'stopSpeech' }, { kind: 'startCapture' }];
     },
 
-    /** Barge-in: the monitor capture heard the user talk over the voice,
-     *  either during playback (speaking) or while the reply is still
-     *  generating and being read live (waitingReply). Unlike interrupt(),
-     *  the capture is ALREADY running (it detected the speech), so only
-     *  the audio output is cut; a turn still running on the Mac keeps
-     *  running and the user's new message queues behind it. */
+    /** Ken talked over the voice, or while Claude works. The capture that
+     *  heard him goes on, so his first words are kept. Claude is stopped
+     *  only when his message is sent: a stray voice can still be dropped. */
     onBargeInSpeech(): ConversationEffect[] {
       if (state !== 'speaking' && state !== 'waitingReply') return [];
+      const working = state === 'waitingReply';
       state = 'listening';
-      return [{ kind: 'stopSpeech' }];
+      if (working) adding = 'instead';
+      return [{ kind: 'stopSpeech', ...(working && { keep: true }) }];
     },
   };
 }

@@ -144,6 +144,13 @@ the bundle. After this pass:
 | 44 | Talk mode: words written while talking, sent at once (1.20.0) | Done (2026-12-28), installed 2026-12-28 |
 | 45 | Talk mode: 2.5 s of silence before sending, and a Send button (1.21.0) | Done (2026-12-28), installed 2026-12-28 |
 | 46 | Talk mode in Synced (1.22.0) | Done (2026-12-28), installed 2026-12-28 |
+| 47 | Talk mode in Synced reads the spoken part early (1.23.0) | Built (2026-12-28), to be tried on the phone |
+| 48 | Talk mode: add a message while Claude works (1.23.0) | Built (2026-12-28), to be tried on the phone |
+| 49 | Interrupt Claude by voice or button, while it works or speaks (1.24.0) | Built (2026-12-28), to be tried on the phone |
+| 50 | Best installed Apple voice, with a picker (1.25.0) | Built (2026-12-28), to be tried on the phone |
+| 51 | Live words and voice interruption with any engine (1.26.0) | Built (2026-12-29), to be tried on the phone |
+| 52 | A turn ends by the words, not the loudness (1.26.1) | Built (2026-12-29), to be tried on the phone |
+| 53 | Subtitles that follow the voice (1.27.0) | Built (2026-12-29), to be tried on the phone |
 
 ## Phase 1: no secrets, safe by default
 

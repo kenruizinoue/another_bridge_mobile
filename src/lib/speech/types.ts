@@ -9,6 +9,8 @@ export type SpeakOptions = {
   language?: string;
   /** 1.0 is the platform's normal speaking rate. */
   rate?: number;
+  /** The voice is at this position of the text (for the subtitles). */
+  onWord?: (charIndex: number) => void;
 };
 
 export interface Speaker {

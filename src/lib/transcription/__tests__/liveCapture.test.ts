@@ -69,3 +69,10 @@ it('reads the level', () => {
   expect(dbFromVolume(-2)).toBe(-60);
   expect(dbFromVolume(4)).toBe(-30);
 });
+
+it("over the phone's voice it cancels the echo and records nothing", () => {
+  void startLive('en-US', { onText: jest.fn(), onEnded: jest.fn() }, { overVoice: true }).catch(() => {});
+  const asked = m.start.mock.calls[0][0];
+  expect(asked.iosVoiceProcessingEnabled).toBe(true);
+  expect(asked.recordingOptions).toBeUndefined();
+});

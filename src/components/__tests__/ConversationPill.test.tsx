@@ -91,3 +91,37 @@ it('Send is there while Ken talks and during the countdown, not after', async ()
   await rerender(pill({ state: 'waitingReply', onSendNow }));
   expect(screen.queryByTestId('conversation-send')).toBeNull();
 });
+
+it('while Claude works a mic adds a message, and never mind goes back', async () => {
+  const onAddMore = jest.fn();
+  const onDropAdding = jest.fn();
+  const onStopWork = jest.fn();
+  const { rerender } = await render(pill({ state: 'waitingReply', onAddMore, onDropAdding, onStopWork, watching: true }));
+  await fireEvent.press(screen.getByTestId('conversation-add'));
+  expect(onAddMore).toHaveBeenCalled();
+  await fireEvent.press(screen.getByTestId('conversation-stop'));
+  expect(onStopWork).toHaveBeenCalled();
+  expect(screen.getByTestId('talk-hint')).toHaveTextContent('Mic on: talk to interrupt');
+  await rerender(pill({ state: 'listening', adding: 'extra', onAddMore, onDropAdding }));
+  expect(screen.getByTestId('talk-title')).toHaveTextContent(/Claude keeps working/);
+  await fireEvent.press(screen.getByTestId('conversation-drop'));
+  expect(onDropAdding).toHaveBeenCalled();
+});
+
+it('while speaking a button cuts in, and a voice that cut in can be dropped', async () => {
+  const onInterrupt = jest.fn();
+  const onDropAdding = jest.fn();
+  const { rerender } = await render(pill({ state: 'speaking', onInterrupt }));
+  await fireEvent.press(screen.getByTestId('conversation-cut'));
+  expect(onInterrupt).toHaveBeenCalledTimes(1);
+  await rerender(pill({ state: 'listening', adding: 'instead', heard: 'some tv show', onDropAdding }));
+  expect(screen.getByTestId('talk-title')).toHaveTextContent(/stops when you finish/);
+  await fireEvent.press(screen.getByTestId('conversation-drop'));
+  expect(onDropAdding).toHaveBeenCalled();
+});
+
+it('the subtitle points at the word being said', async () => {
+  await render(pill({ state: 'speaking', caption: 'The build is done.', captionAt: 4 }));
+  expect(screen.getByTestId('talk-word')).toHaveTextContent('build');
+  expect(screen.getByTestId('talk-caption')).toHaveTextContent('The build is done.');
+});

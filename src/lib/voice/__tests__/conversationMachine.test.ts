@@ -158,7 +158,7 @@ it('barge-in also works while the reply is still generating', () => {
   m.onTranscript('hello');
   m.onConfirmElapsed();
   expect(m.state()).toBe('waitingReply');
-  expect(m.onBargeInSpeech()).toEqual([{ kind: 'stopSpeech' }]);
+  expect(m.onBargeInSpeech()).toEqual([{ kind: 'stopSpeech', keep: true }]);
   expect(m.state()).toBe('listening');
   // The interrupted turn's late reply-ready must not hijack the new turn.
   expect(m.onReplyReady('late summary')).toEqual([]);
@@ -175,4 +175,49 @@ it('a failed send is said out loud, then it listens again (ticket 38)', () => {
   expect(m.onSpeechEnded()).toEqual([{ kind: 'startCapture' }]);
   expect(m.state()).toBe('listening');
   expect(m.onSendFailed('late')).toEqual([]); // only while waiting
+});
+
+describe('interrupting Claude while it works (1.24.0)', () => {
+  const working = () => {
+    const m = createConversationMachine();
+    m.start();
+    m.onEndOfSpeech();
+    m.onTranscript('hello');
+    m.onConfirmElapsed();
+    return m;
+  };
+
+  it('by voice: Claude stops only when the message goes out', () => {
+    const m = working();
+    expect(m.onBargeInSpeech()).toEqual([{ kind: 'stopSpeech', keep: true }]);
+    expect(m.adding()).toBe('instead');
+    m.onEndOfSpeech();
+    m.onTranscript('do this other thing');
+    expect(m.onConfirmElapsed()).toEqual([{ kind: 'send', text: 'do this other thing', how: 'instead' }]);
+    expect(m.state()).toBe('waitingReply');
+  });
+
+  it('a voice that was not his is dropped and Claude goes on', () => {
+    const m = working();
+    m.onBargeInSpeech();
+    expect(m.dropAdding()).toEqual([{ kind: 'abortCapture' }]);
+    expect(m.state()).toBe('waitingReply');
+  });
+
+  it('just "stop" stops it, with nothing sent', () => {
+    const m = working();
+    m.onBargeInSpeech();
+    m.onEndOfSpeech();
+    m.onTranscript('Stop.');
+    expect(m.onConfirmElapsed()).toEqual([{ kind: 'stopWork' }, { kind: 'startCapture' }]);
+    expect(m.state()).toBe('listening');
+    expect(m.adding()).toBe(false);
+  });
+
+  it('the Stop button stops it at once', () => {
+    const m = working();
+    expect(m.stopWork()).toEqual([{ kind: 'stopSpeech' }, { kind: 'stopWork' }, { kind: 'startCapture' }]);
+    expect(m.state()).toBe('listening');
+    expect(m.stopWork()).toEqual([]);
+  });
 });

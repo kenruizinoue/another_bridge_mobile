@@ -109,7 +109,7 @@ export function createNeuralSpeaker(deps: NeuralSpeakerDeps = {}): Speaker {
       }
     },
 
-    async speak(text: string, _options?: SpeakOptions): Promise<SpeakResult> {
+    async speak(text: string, options?: SpeakOptions): Promise<SpeakResult> {
       if (!text.trim()) return 'done';
       const voiceId = await getVoiceId();
       // Not downloaded yet → error so the router falls back to the
@@ -147,6 +147,8 @@ export function createNeuralSpeaker(deps: NeuralSpeakerDeps = {}): Speaker {
 
         // Consumer: play buffered segments in order.
         let started = false;
+        const total = segs.reduce((n, s) => n + s.length, 0);
+        let before = 0; // letters in the segments already played
         for (let i = 0; i < segs.length; i += 1) {
           while (!stopFlag && ready[i] === undefined && !genError) {
             await sleep(80);
@@ -156,10 +158,13 @@ export function createNeuralSpeaker(deps: NeuralSpeakerDeps = {}): Speaker {
           if (uri === undefined) break;
           started = true;
           const finished = await new Promise<SpeakResult>((resolve) => {
-            const handle = play(uri, resolve);
+            const handle = play(uri, resolve, (fraction) =>
+              options?.onWord?.(Math.floor(((before + fraction * segs[i].length) / total) * text.length)),
+            );
             currentStop = () => handle.stop();
           });
           currentStop = null;
+          before += segs[i].length;
           if (finished === 'stopped' || stopFlag) {
             await producer.catch(() => {});
             return 'stopped';

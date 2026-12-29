@@ -29,12 +29,15 @@ export type LiveHandlers = {
   /** It ended by itself (a call, no speech, an error). */
   onEnded: (reason: string) => void;
 };
-export type StartLive = (language: string, on: LiveHandlers) => Promise<LiveCapture>;
+/** overVoice: the phone may be talking, so Apple's echo cancelling takes its
+ *  voice out. Nothing is recorded: this mic can be open for a long time. */
+export type LiveOptions = { overVoice?: boolean };
+export type StartLive = (language: string, on: LiveHandlers, options?: LiveOptions) => Promise<LiveCapture>;
 
-/** Only when Ken's engine is Apple's and the words stay on the phone. */
+/** Whenever the words stay on the phone. With Whisper or OpenAI chosen they
+ *  are a preview, and that engine writes the final text (1.26.0). */
 export async function liveAvailable(): Promise<boolean> {
   try {
-    if ((await getTranscribePreference()) !== 'apple') return false;
     if (!ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) return false;
     return await ensureApplePermission();
   } catch {
@@ -42,10 +45,13 @@ export async function liveAvailable(): Promise<boolean> {
   }
 }
 
+/** Are the live words what gets sent? */
+export const liveIsFinal = async () => (await getTranscribePreference()) === 'apple';
+
 /** The library sends -2..10 for -60..0 dBFS. */
 export const dbFromVolume = (value: number) => (value + 2) * 5 - 60;
 
-export const startLive: StartLive = (language, on) =>
+export const startLive: StartLive = (language, on, { overVoice = false } = {}) =>
   new Promise((resolve, reject) => {
     const live = createLiveText();
     let level: number | undefined;
@@ -140,8 +146,9 @@ export const startLive: StartLive = (language, on) =>
           mode: AVAudioSessionMode.default,
         },
         volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
+        ...(overVoice && { iosVoiceProcessingEnabled: true }),
         // One name, so recordings never pile up.
-        recordingOptions: {
+        recordingOptions: overVoice ? undefined : {
           persist: true,
           outputFileName: 'talk-live.wav',
           outputSampleRate: 16000,

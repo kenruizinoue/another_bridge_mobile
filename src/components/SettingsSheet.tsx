@@ -22,6 +22,8 @@ import {
   setTranscribePreference,
   setVoiceLanguage,
 } from '../lib/transcription/preference';
+import { chooseVoice, LEVEL_NAME, refreshVoices, voiceFor, voicesFor } from '../lib/speech/appleVoices';
+import { expoSpeaker } from '../lib/speech/expoSpeaker';
 import { getBargeInEnabled, setBargeInEnabled } from '../lib/voice/preference';
 import type { TranscriptionEngine, VoiceLanguage } from '../lib/transcription/types';
 import {
@@ -67,7 +69,8 @@ export default function SettingsSheet({
   const [modelState, setModelState] = useState<WhisperModelState>('unknown');
   const [progress, setProgress] = useState(0);
   const [speechEngine, setSpeechEngineState] = useState<SpeechEngine>('device');
-  const [bargeIn, setBargeIn] = useState(false);
+  const [, setVoicesRead] = useState(0); // the list lives in appleVoices
+  const [bargeIn, setBargeIn] = useState(true);
   const [neuralVoice, setNeuralVoice] = useState<string>('lessac-high');
   const [neuralReady, setNeuralReady] = useState<Record<string, boolean>>({});
   const [neuralDownloading, setNeuralDownloading] = useState<string | null>(null);
@@ -87,6 +90,7 @@ export default function SettingsSheet({
     void getVoiceLanguage().then(setLanguage);
     void whisperModel.isReady().then(() => setModelState(whisperModel.getState()));
     void getSpeechEngine().then(setSpeechEngineState);
+    void refreshVoices().then(() => setVoicesRead((n) => n + 1));
     void getBargeInEnabled().then(setBargeIn);
     void getNeuralVoiceId().then(setNeuralVoice);
     void getOpenAiVoice().then(setOpenAiVoiceState);
@@ -268,6 +272,47 @@ export default function SettingsSheet({
                   : 'OpenAI TTS with your key; falls back to the device voice on failure.'}
           </Text>
 
+          {speechEngine === 'device' ? (
+            <View style={styles.voiceList}>
+              {voicesFor(language).map((v) => {
+                const active = v.id === voiceFor(language)?.id;
+                return (
+                  <Pressable
+                    key={v.id}
+                    testID={`apple-voice-${v.id}`}
+                    onPress={() => {
+                      void chooseVoice(v);
+                      setVoicesRead((n) => n + 1);
+                      expoSpeaker.stop();
+                      void expoSpeaker.speak(
+                        language === 'es-ES' ? 'Hola, así sueno cuando te contesto.' : 'Hi, this is how I sound when I answer you.',
+                        { language },
+                      );
+                    }}
+                    style={[styles.voiceRow, active && styles.tabActive]}
+                  >
+                    <Ionicons
+                      name={active ? 'radio-button-on' : 'radio-button-off'}
+                      size={15}
+                      color={active ? colors.accent : colors.textDim}
+                    />
+                    <Text style={[styles.voiceLabel, active && styles.tabLabelActive]}>
+                      {v.name} ({v.language})
+                    </Text>
+                    <Text style={styles.voiceMeta}>{LEVEL_NAME[v.level]}</Text>
+                  </Pressable>
+                );
+              })}
+              <Text style={styles.toggleHint} testID="apple-voice-help">
+                {voicesFor(language).some((v) => v.level > 1)
+                  ? 'Tap a voice to hear it. '
+                  : 'Only basic voices are on this iPhone. '}
+                Free, better ones: iOS Settings, Accessibility, Read &amp; Speak (or Spoken Content),
+                Voices. Download one marked Premium or Enhanced, then open this again.
+              </Text>
+            </View>
+          ) : null}
+
           {speechEngine === 'neural' ? (
             <View style={styles.voiceList}>
               {NEURAL_VOICES.map((v) => {
@@ -329,10 +374,10 @@ export default function SettingsSheet({
 
           <View style={styles.toggleRow}>
             <View style={styles.toggleText}>
-              <Text style={styles.toggleLabel}>Barge-in</Text>
+              <Text style={styles.toggleLabel}>Interrupt by talking</Text>
               <Text style={styles.toggleHint}>
-                The mic stays open while the reply thinks and speaks, so talking over it cuts the
-                audio and your words become the next message. Turn off if the speaker triggers it.
+                In talk mode the mic also listens while Claude works or speaks. Say something and
+                Claude stops for it. Turn off if other voices trigger it.
               </Text>
             </View>
             <Switch

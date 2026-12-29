@@ -89,3 +89,19 @@ it('announcements are spoken in order but do not count as the reply', async () =
   await reader.drain();
   expect(reader.spoke()).toBe(true);
 });
+
+it('hush drops what is queued, and later sentences are read', async () => {
+  const said: string[] = [];
+  let finish: () => void = () => {};
+  const reader = createStreamReader((s) => {
+    said.push(s);
+    return new Promise((r) => (finish = () => r('stopped')));
+  });
+  reader.update('SPEECH: One. Two. Th');
+  await Promise.resolve();
+  reader.hush();
+  finish();
+  reader.update('SPEECH: One. Two. Three. x');
+  await new Promise((r) => setTimeout(r, 0));
+  expect(said).toEqual(['One.', 'Three.']);
+});

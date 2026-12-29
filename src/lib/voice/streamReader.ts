@@ -56,6 +56,9 @@ export type StreamReader = {
   drain(): Promise<void>;
   /** Stop speaking and ignore any further updates until reset(). */
   cancel(): void;
+  /** Drop what is queued right now (Ken takes the mic); later text is
+   *  read again as usual. */
+  hush(): void;
   /** Whether at least one sentence of the reply was actually spoken. */
   spoke(): boolean;
   /** Whether the user silenced this turn's reading. */
@@ -75,10 +78,12 @@ export function createStreamReader(
   let cancelled = false;
   let spokeFlag = false;
   let speaking = 0;
+  let round = 0;
 
   const enqueue = (sentence: string, isReply: boolean) => {
+    const mine = round;
     chain = chain.then(async () => {
-      if (cancelled) return;
+      if (cancelled || mine !== round) return;
       speaking += 1;
       onCaption(sentence);
       try {
@@ -110,6 +115,10 @@ export function createStreamReader(
 
     cancel(): void {
       cancelled = true;
+    },
+
+    hush(): void {
+      round += 1;
     },
 
     spoke(): boolean {

@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ConversationState } from '../lib/voice/conversationMachine';
+import { captionPage } from '../lib/voice/captionPage';
 import { colors, font, mono, space } from '../theme';
 import GlassIconButton from './GlassIconButton';
 
@@ -108,10 +109,16 @@ export default function ConversationPill({
   heard = '',
   level = 0,
   caption = null,
+  captionAt = null,
   wait = { queued: false, activity: null },
   confirmMs = 2000,
   onCancel,
   onSendNow,
+  adding = false,
+  watching = false,
+  onAddMore,
+  onStopWork,
+  onDropAdding,
   onInterrupt,
   onExit,
 }: {
@@ -120,17 +127,32 @@ export default function ConversationPill({
   heard?: string; // his words so far, while he talks (1.20.0)
   level?: number;
   caption?: string | null;
+  captionAt?: number | null; // where the voice is in it (1.27.0)
   wait?: TalkWait;
   confirmMs?: number;
   onCancel: () => void;
   onSendNow: () => void; // send what he said so far, without the wait (1.21.0)
+  // Claude is still working on what he said before: he adds to it (1.23.0),
+  // or it stops for this (1.24.0)
+  adding?: false | 'extra' | 'instead';
+  watching?: boolean; // the mic is open, so talking interrupts
+  onAddMore?: () => void;
+  onStopWork?: () => void;
+  onDropAdding?: () => void;
   onInterrupt: () => void;
   onExit: () => void;
 }) {
   const elapsed = useElapsed(state === 'waitingReply');
   if (state === 'idle') return null;
   const v = viewFor(state, wait);
-  const title = state === 'waitingReply' && !wait.queued ? `${v.title} · ${clock(elapsed)}` : v.title;
+  const title =
+    state === 'waitingReply' && !wait.queued
+      ? `${v.title} · ${clock(elapsed)}`
+      : state === 'listening' && adding
+        ? adding === 'extra'
+          ? 'Add to it, Claude keeps working'
+          : 'Claude stops when you finish'
+        : v.title;
   const tappable = state === 'speaking' || state === 'waitingReply';
 
   let detail: React.ReactNode = null;
@@ -158,14 +180,14 @@ export default function ConversationPill({
   } else if (state === 'waitingReply') {
     const line = caption ?? (wait.queued ? v.hint : (wait.activity ?? 'Thinking'));
     detail = (
-      <Text style={[styles.detail, caption ? styles.caption : null]} numberOfLines={2} testID="talk-detail">
-        {line}
+      <Text style={[styles.detail, caption ? styles.caption : null]} numberOfLines={caption ? 4 : 2} testID="talk-detail">
+        {caption ? <Subtitle caption={caption} at={captionAt} /> : line}
       </Text>
     );
   } else if (state === 'speaking' && caption) {
     detail = (
-      <Text style={[styles.detail, styles.caption]} numberOfLines={3} testID="talk-caption">
-        {caption}
+      <Text style={[styles.detail, styles.caption]} numberOfLines={4} testID="talk-caption">
+        <Subtitle caption={caption} at={captionAt} />
       </Text>
     );
   }
@@ -203,11 +225,20 @@ export default function ConversationPill({
               {title}
             </Text>
             {detail}
-            {v.hint && !(wait.queued && state === 'waitingReply') ? <Text style={styles.hint}>{v.hint}</Text> : null}
+            {v.hint && !(wait.queued && state === 'waitingReply') ? (
+              <Text style={styles.hint} testID="talk-hint">
+                {watching ? 'Mic on: talk to interrupt' : v.hint}
+              </Text>
+            ) : null}
           </View>
           {state === 'confirming' ? (
             <Pressable testID="conversation-cancel" onPress={onCancel} hitSlop={8} style={styles.cancel}>
               <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          ) : null}
+          {state === 'listening' && adding && (!heard || adding === 'instead') && onDropAdding ? (
+            <Pressable testID="conversation-drop" onPress={onDropAdding} hitSlop={8} style={styles.cancel}>
+              <Text style={styles.cancelText}>Never mind</Text>
             </Pressable>
           ) : null}
           {state === 'listening' || state === 'confirming' ? (
@@ -223,8 +254,50 @@ export default function ConversationPill({
             </Pressable>
           ) : null}
         </View>
+        {state === 'waitingReply' && onStopWork && onAddMore ? (
+          <View style={styles.actions}>
+            <BigButton id="conversation-stop" icon="stop" text="Stop" label="Stop Claude and talk" color={colors.error} onPress={onStopWork} />
+            <BigButton id="conversation-add" icon="mic" text="Add" label="Say something more while Claude works" color={colors.user} onPress={onAddMore} />
+          </View>
+        ) : null}
+        {state === 'speaking' ? (
+          <View style={styles.actions}>
+            <BigButton id="conversation-cut" icon="mic" text="Interrupt" label="Cut the voice and talk" color={colors.user} onPress={onInterrupt} />
+          </View>
+        ) : null}
       </Pressable>
     </View>
+  );
+}
+
+// The words said so far fade, the one being said stands out.
+function Subtitle({ caption, at }: { caption: string; at: number | null }) {
+  const { said, now, rest } = captionPage(caption, at);
+  return (
+    <>
+      {said ? <Text style={styles.wordSaid}>{said} </Text> : null}
+      {now ? (
+        <Text style={styles.wordNow} testID="talk-word">
+          {now}
+        </Text>
+      ) : null}
+      {rest ? `${now ? ' ' : ''}${rest}` : null}
+    </>
+  );
+}
+
+function BigButton({ id, icon, text, label, color, onPress }: { id: string; icon: IoniconName; text: string; label: string; color: string; onPress: () => void }) {
+  return (
+    <Pressable
+      testID={id}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [styles.big, { backgroundColor: color }, pressed && styles.pressed]}
+    >
+      <Ionicons name={icon} size={24} color={colors.bg} />
+      <Text style={styles.bigText}>{text}</Text>
+    </Pressable>
   );
 }
 
@@ -256,6 +329,9 @@ const styles = StyleSheet.create({
   title: { fontSize: font.title, fontFamily: mono, fontWeight: '600' },
   detail: { color: colors.textDim, fontSize: font.body, fontFamily: mono },
   caption: { color: colors.textBody },
+  wordSaid: { color: colors.textFaint },
+  // Color only: bold would shift the line at every word.
+  wordNow: { color: colors.bg, backgroundColor: colors.talk },
   said: { color: colors.textBody, fontSize: font.body, fontFamily: mono },
   hint: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
   bars: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 24 },
@@ -271,6 +347,9 @@ const styles = StyleSheet.create({
   },
   // Big on purpose: found without looking.
   send: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', gap: space.md },
+  big: { flex: 1, height: 56, borderRadius: 16, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
+  bigText: { color: colors.bg, fontSize: font.title, fontFamily: mono, fontWeight: '600' },
   pressed: { opacity: 0.6 },
   cancelText: { color: colors.error, fontSize: font.small, fontFamily: mono },
 });

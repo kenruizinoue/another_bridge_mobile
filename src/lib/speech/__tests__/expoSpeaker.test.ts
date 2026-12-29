@@ -51,3 +51,10 @@ it('resolves at most once even if callbacks double-fire', async () => {
   lastOptions().onStopped();
   expect(await result).toBe('done');
 });
+
+it('says which word it is at', () => {
+  const onWord = jest.fn();
+  void expoSpeaker.speak('hello there', { onWord });
+  lastOptions().onBoundary({ charIndex: 6, charLength: 5 });
+  expect(onWord).toHaveBeenCalledWith(6);
+});

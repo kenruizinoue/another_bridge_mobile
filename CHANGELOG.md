@@ -4,6 +4,66 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.27.0] - 2026-12-29
+
+### Added
+
+- Talk mode's subtitles follow the voice: the word being said is marked,
+  the ones before fade, and a long reply turns page by page. Exact with the
+  iPhone's voices, about right with the others. Ticket 53.
+
+## [1.26.1] - 2026-12-29
+
+### Fixed
+
+- Talk mode sometimes never sent what Ken said: background noise counted as
+  talking. His turn now ends 2.5 seconds after his last new word. And a
+  slow Whisper gets 8 seconds, then the live words are sent. Ticket 52.
+
+## [1.26.0] - 2026-12-29
+
+### Changed
+
+- With Whisper or OpenAI chosen, talk mode also shows the words while Ken
+  talks (Apple's recognizer, on the phone) and can be interrupted by voice.
+  The chosen engine still writes the text that is sent. Ticket 51.
+
+## [1.25.0] - 2026-12-28
+
+### Added
+
+- Better free voices on the iPhone itself: talk mode uses the best Apple
+  voice installed (Premium, then Enhanced) instead of the basic one, and
+  Settings lists them with a sample. They are downloaded in iOS Settings.
+  Ticket 50.
+
+## [1.24.0] - 2026-12-28
+
+### Added
+
+- Interrupt Claude in talk mode by voice or by button, while it speaks and
+  while it works. Talking cuts the voice at once; when Claude was working,
+  it stops as soon as the message is finished, and "Never mind" lets it go
+  on. "Stop" alone just stops it. The mic goes by recognized words and
+  leaves out the phone's own voice. Settings
+  has a switch. Ticket 49.
+- Big buttons: Stop and Add while Claude works, Interrupt while it speaks.
+
+## [1.23.0] - 2026-12-28
+
+### Added
+
+- A mic button in talk mode while Claude works: say something more, and it
+  goes into the running work without stopping it, like typing in the Mac
+  tab. Claude answers everything together, or one after the other; each
+  answer is read once. Ticket 48.
+
+### Changed
+
+- In Synced, talk mode reads the spoken part while Claude still writes the
+  rest, instead of after the whole reply. Needs the bridge's ticket 44.
+  Ticket 47.
+
 ## [1.22.0] - 2026-12-28
 
 ### Changed

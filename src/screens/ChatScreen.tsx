@@ -28,13 +28,15 @@ import { LiveReplyContext, LiveReplyHeader, type LiveReply } from '../components
 import TurnRow from '../components/TurnRow';
 import useAttachments, { MAX_FILES, MAX_IMAGES } from '../hooks/useAttachments';
 import useChatSession, { type SendMode } from '../hooks/useChatSession';
-import type { QueueItem } from '../api/sessions';
+import { fetchTalk, runQueue, stopSession, type QueueItem } from '../api/sessions';
 import useOpenOnMac from '../hooks/useOpenOnMac';
 import useVoiceConversation, { CONFIRM_WINDOW_MS } from '../hooks/useVoiceConversation';
 import useVoiceInput from '../hooks/useVoiceInput';
 import { loadDraft, saveDraft } from '../lib/drafts';
 import { createReplyWatcher } from '../lib/voice/replyWatcher';
-import { spokenSendError } from '../lib/voice/speechReply';
+import { speechForReply, spokenSendError } from '../lib/voice/speechReply';
+import type { SendHow } from '../lib/voice/conversationMachine';
+import { createTabTalk } from '../lib/voice/tabTalk';
 import { replyInTab, spokenHold, spokenQuestion, type SaidInTab } from '../lib/voice/talkInTab';
 import { colors, font, mono, space } from '../theme';
 
@@ -102,20 +104,73 @@ export default function ChatScreen({
   // In Synced they are typed into the Mac tab instead, and the reply is
   // looked for after them in the transcript (1.22.0).
   const saidInTab = useRef<SaidInTab | null>(null);
+  const sentExtra = useRef(false);
+  const toldError = useRef<string | null>(null);
+  // The bridge sends the spoken part while Claude still writes the rest.
+  const [heardTalk, setHeardTalk] = useState(0);
+  const [tabTalk] = useState(() =>
+    createTabTalk((after) => fetchTalk(session.session_id, after), {
+      say: () => setHeardTalk((n) => n + 1),
+      lost: () => setHeardTalk((n) => n + 1),
+    }),
+  );
+  useEffect(() => () => tabTalk.stop(), [tabTalk]);
+  // Stopping Claude from talk mode (1.24.0). The next message waits for it,
+  // or it would go into the work that is ending. Until then the old reply on
+  // screen isn't an answer to it.
+  const chatNow = useRef({ chat, running: false });
+  const stopping = useRef<Promise<void> | null>(null);
+  const holding = useRef(false);
+  const stops = useRef(0);
+  const stopWork = useCallback(() => {
+    stops.current += 1;
+    saidInTab.current = null;
+    tabTalk.stop();
+    const run = async () => {
+      const r = await stopSession(session.session_id).catch(() => null);
+      for (let i = 0; i < 25 && chatNow.current.running; i += 1) await new Promise((ok) => setTimeout(ok, 200));
+      // What he had added before goes on without the stopped part.
+      if (r?.paused) await runQueue(session.session_id).catch(() => {});
+    };
+    const mine = run().finally(() => {
+      if (stopping.current === mine) stopping.current = null;
+    });
+    stopping.current = mine;
+  }, [session.session_id, tabTalk]);
   const voiceSend = useCallback(
-    (text: string) => {
+    async (text: string, how: SendHow) => {
+      if (how === 'instead') stopWork();
+      if (stopping.current) {
+        const mine = stops.current;
+        holding.current = true;
+        await stopping.current;
+        holding.current = false;
+        if (mine !== stops.current) return; // he pressed Stop again meanwhile
+      }
+      const { chat } = chatNow.current;
+      const extra = how === 'extra';
       const after = chat.turns[0]?.index ?? -1;
-      saidInTab.current = null;
+      if (!extra) saidInTab.current = null;
+      sentExtra.current = extra;
+      tabTalk.sending();
       void chat.send(text, [], [], () => setDraft(text), {
         spoken: true,
+        // Like typing at the Mac: Claude takes it while it works.
+        mode: 'now',
         onWay: (inTab) => {
           saidInTab.current = inTab ? { text, after } : null;
         },
+        // An older bridge has no talk: the transcript is watched instead.
+        onTalk: (talk) => (talk ? tabTalk.sent(talk) : tabTalk.stop()),
       });
     },
-    [chat],
+    [stopWork, tabTalk],
   );
-  const conversation = useVoiceConversation({ onSend: voiceSend, onError: setPickError });
+  const conversation = useVoiceConversation({
+    onSend: (text, how) => void voiceSend(text, how),
+    onStopWork: stopWork,
+    onError: setPickError,
+  });
 
   const handleSend = useCallback(() => {
     const message = draft.trim();
@@ -153,6 +208,7 @@ export default function ChatScreen({
   const busy = chat.sending || chat.syncing || chat.queued.length > 0;
   // A phone turn is running, so it can take a message now or be stopped.
   const turnRunning = chat.sending || chat.live || chat.canInject;
+  chatNow.current = { chat, running: turnRunning };
   const nowReason = synced
     ? "Claude isn't working in the Mac tab, so the message is next in line."
     : chat.terminal?.active
@@ -200,7 +256,7 @@ export default function ChatScreen({
   // Live reading: while the reply streams, its spoken part is read aloud
   // as it arrives (the hook skips the end-of-turn summary when this ran).
   useEffect(() => {
-    if (chat.streamText) conversation.readStream(chat.streamText);
+    if (chat.streamText && !holding.current) conversation.readStream(chat.streamText);
   }, [chat.streamText, conversation]);
 
   // Talk mode never goes quiet without saying why: a failed send is
@@ -208,8 +264,18 @@ export default function ChatScreen({
   // tab says so once.
   const waitingReply = conversation.state === 'waitingReply';
   useEffect(() => {
-    if (waitingReply && chat.sendError) conversation.fail(spokenSendError(chat.sendError));
-  }, [waitingReply, chat.sendError, conversation]);
+    if (!chat.sendError) toldError.current = null;
+    if (!waitingReply || !chat.sendError || toldError.current === chat.sendError) return;
+    if (!sentExtra.current) {
+      conversation.fail(spokenSendError(chat.sendError));
+      return;
+    }
+    // What he added didn't go out, but the answer to the rest still comes.
+    sentExtra.current = false;
+    toldError.current = chat.sendError;
+    tabTalk.failed();
+    conversation.announce(spokenSendError(chat.sendError));
+  }, [waitingReply, chat.sendError, conversation, tabTalk]);
   const heldNow = waitingReply && !!chat.held;
   const told = useRef(new Set<string>());
   useEffect(() => {
@@ -235,8 +301,20 @@ export default function ChatScreen({
   const replyWatcher = useRef(createReplyWatcher());
   const tabWorks = !!(chat.terminal?.active || chat.terminal?.waiting || chat.question);
   useEffect(() => {
+    if (conversation.state === 'idle' && tabTalk.active()) tabTalk.stop();
+    if (conversation.adding || holding.current) return; // answers wait until he has said it
     if (saidInTab.current) {
       if (conversation.state !== 'waitingReply') return;
+      for (let e = tabTalk.next(); e; e = tabTalk.next()) {
+        const words = e.text || (e.reply ? speechForReply(e.reply, 0) : '');
+        if (e.last) {
+          saidInTab.current = null;
+          conversation.notifyReply(words);
+          return;
+        }
+        conversation.announce(words); // and wait for the answer to the rest
+      }
+      if (tabTalk.active()) return;
       const said = replyInTab(chat.turns, saidInTab.current, tabWorks || busy);
       if (said) {
         saidInTab.current = null;
@@ -253,7 +331,7 @@ export default function ChatScreen({
       schemaSpeech: chat.speech,
     });
     if (speech) conversation.notifyReply(speech);
-  }, [conversation, busy, tabWorks, chat.turns, chat.speech]);
+  }, [conversation, busy, tabWorks, chat.turns, chat.speech, heardTalk, tabTalk]);
 
   // Inverted list → contentOffset.y 0 is the visual bottom. Tracked so the
   // "new reply" pill only shows while reading older turns during a stream.
@@ -444,10 +522,16 @@ export default function ChatScreen({
             heard={conversation.heard}
             level={conversation.level}
             caption={conversation.caption}
+            captionAt={conversation.captionAt}
             wait={talkWait}
             confirmMs={CONFIRM_WINDOW_MS}
             onCancel={conversation.cancel}
             onSendNow={conversation.sendNow}
+            adding={conversation.adding}
+            onAddMore={conversation.addMore}
+            onDropAdding={conversation.dropAdding}
+            onStopWork={conversation.stopWork}
+            watching={conversation.watching}
             onInterrupt={conversation.interrupt}
             onExit={conversation.toggle}
           />

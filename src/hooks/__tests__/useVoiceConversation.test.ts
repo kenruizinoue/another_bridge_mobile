@@ -61,13 +61,14 @@ async function setup({
 }: {
   transcribeText?: string | null;
   bargeIn?: boolean;
-  live?: { available: () => Promise<boolean>; start: StartLive };
+  live?: { available: () => Promise<boolean>; start: StartLive; isFinal?: () => Promise<boolean> };
 } = {}) {
   const recorder = fakeRecorder();
   (useAudioRecorder as jest.Mock).mockReturnValue(recorder);
   const { queue, detector } = scriptedDetector();
   const speaker = fakeSpeaker();
   const onSend = jest.fn();
+  const onStopWork = jest.fn();
   const onError = jest.fn();
   const transcribe = jest.fn(async () => ({ text: transcribeText }));
   const cue = jest.fn(async () => {});
@@ -75,7 +76,7 @@ async function setup({
   const hold = jest.fn(async () => {});
   const hook = await renderHook(() =>
     useVoiceConversation(
-      { onSend, onError },
+      { onSend, onStopWork, onError },
       {
         transcribe,
         speaker,
@@ -90,7 +91,7 @@ async function setup({
       },
     ),
   );
-  return { hook, recorder, queue, detector, speaker, onSend, onError, transcribe, cue, keepAwake, hold };
+  return { hook, recorder, queue, detector, speaker, onSend, onStopWork, onError, transcribe, cue, keepAwake, hold };
 }
 
 afterEach(() => {
@@ -166,7 +167,7 @@ it('end of speech transcribes, confirms, then auto-sends after the window', asyn
   await act(async () => {
     jest.advanceTimersByTime(2000);
   });
-  expect(onSend).toHaveBeenCalledWith('hello there');
+  expect(onSend).toHaveBeenCalledWith('hello there', 'new');
   expect(hook.result.current.state).toBe('waitingReply');
 });
 
@@ -213,7 +214,7 @@ it('notifyReply speaks and reopens the mic when playback finishes', async () => 
   });
   await act(async () => hook.result.current.notifyReply('all done, on screen'));
   await flush();
-  expect(speaker.speak).toHaveBeenCalledWith('all done, on screen', { language: 'en-US' });
+  expect(speaker.speak).toHaveBeenCalledWith('all done, on screen', expect.objectContaining({ language: 'en-US' }));
   expect(hook.result.current.state).toBe('speaking');
   await act(async () => {
     speaker.resolveSpeak('done');
@@ -271,44 +272,6 @@ it('no-speech timeout restarts the capture and stays hands-free', async () => {
   expect(recorder.record).toHaveBeenCalledTimes(2);
 });
 
-it('barge-in: talking over the reply cuts the voice and the capture becomes the turn', async () => {
-  const { hook, queue, speaker, recorder, transcribe } = await setup({ bargeIn: true });
-  await act(async () => hook.result.current.toggle());
-  await flush();
-  queue.push('end-of-speech');
-  await act(async () => {
-    jest.advanceTimersByTime(100);
-  });
-  await flush();
-  await act(async () => {
-    jest.advanceTimersByTime(2000);
-  });
-  await act(async () => hook.result.current.notifyReply('a long reply'));
-  await flush();
-  // The monitor capture opened while speaking (second record call).
-  expect(hook.result.current.state).toBe('speaking');
-  expect(recorder.record).toHaveBeenCalledTimes(2);
-
-  // The user talks over the reply...
-  queue.push('speech-started');
-  await act(async () => {
-    jest.advanceTimersByTime(100);
-  });
-  expect(speaker.stop).toHaveBeenCalled();
-  expect(hook.result.current.state).toBe('listening');
-
-  // ...and finishes the sentence: the same capture transcribes.
-  queue.push('end-of-speech');
-  await act(async () => {
-    jest.advanceTimersByTime(100);
-  });
-  await flush();
-  expect(transcribe).toHaveBeenCalledTimes(2);
-  await act(async () => {
-    speaker.resolveSpeak('stopped');
-  });
-});
-
 it('without barge-in the mic stays closed while speaking', async () => {
   const { hook, queue, recorder, speaker } = await setup({ bargeIn: false });
   await act(async () => hook.result.current.toggle());
@@ -354,7 +317,7 @@ it('the streamed spoken part is read aloud and the end summary is skipped', asyn
     speaker.resolveSpeak('done');
   });
   await flush();
-  expect(speaker.speak).toHaveBeenCalledWith('First sentence done.', { language: 'en-US' });
+  expect(speaker.speak).toHaveBeenCalledWith('First sentence done.', expect.objectContaining({ language: 'en-US' }));
 
   // Turn settles: the summary must NOT be spoken again; loop reopens mic.
   await act(async () => {
@@ -365,7 +328,7 @@ it('the streamed spoken part is read aloud and the end summary is skipped', asyn
   expect(hook.result.current.state).toBe('listening');
 });
 
-it('while Claude thinks the mic stays closed, so noise never cancels the reply (ticket 38)', async () => {
+it('without the live mic nothing listens while Claude works, so noise never cancels the reply (ticket 38)', async () => {
   const { hook, queue, speaker, recorder, onSend, cue } = await setup({ bargeIn: true });
   await act(async () => hook.result.current.toggle());
   await flush();
@@ -388,8 +351,26 @@ it('while Claude thinks the mic stays closed, so noise never cancels the reply (
     hook.result.current.notifyReply('All done.');
   });
   await flush();
-  expect(speaker.speak).toHaveBeenCalledWith('All done.', { language: 'en-US' });
+  expect(speaker.speak).toHaveBeenCalledWith('All done.', expect.objectContaining({ language: 'en-US' }));
   expect(hook.result.current.caption).toBe('All done.');
+});
+
+it('the subtitle position follows the voice and starts over', async () => {
+  const { hook, queue, speaker } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  queue.push('end-of-speech');
+  await act(async () => jest.advanceTimersByTime(100));
+  await flush();
+  await act(async () => jest.advanceTimersByTime(2000));
+  await act(async () => hook.result.current.notifyReply('All done.'));
+  await flush();
+  const { onWord } = (speaker.speak as jest.Mock).mock.lastCall[1];
+  await act(async () => onWord(4));
+  expect(hook.result.current.captionAt).toBe(4);
+  await act(async () => speaker.resolveSpeak('done'));
+  await flush();
+  expect(hook.result.current.captionAt).toBeNull();
 });
 
 it('a chime marks your turn, but a silent retry stays quiet', async () => {
@@ -432,7 +413,7 @@ it('a failed send plays the error cue, says why, then listens again', async () =
   await act(async () => hook.result.current.fail("I can't reach the Mac."));
   await flush();
   expect(cue).toHaveBeenCalledWith('error');
-  expect(speaker.speak).toHaveBeenCalledWith("I can't reach the Mac.", { language: 'en-US' });
+  expect(speaker.speak).toHaveBeenCalledWith("I can't reach the Mac.", expect.objectContaining({ language: 'en-US' }));
   await act(async () => {
     speaker.resolveSpeak('done');
   });
@@ -464,7 +445,7 @@ it('leaving talk mode mid-reply does not mute the next reply', async () => {
     hook.result.current.notifyReply('Here is the answer.');
   });
   await flush();
-  expect(speaker.speak).toHaveBeenCalledWith('Here is the answer.', { language: 'en-US' });
+  expect(speaker.speak).toHaveBeenCalledWith('Here is the answer.', expect.objectContaining({ language: 'en-US' }));
 });
 
 it('the mic level shows while listening', async () => {
@@ -501,9 +482,8 @@ describe('words written while Ken talks', () => {
     expect(recorder.record).not.toHaveBeenCalled();
     await act(async () => f.on.now?.onText('hello'));
     expect(hook.result.current.heard).toBe('hello');
-    queue.push('end-of-speech');
-    await tick(100);
-    expect(onSend).toHaveBeenCalledWith('hello live');
+    await tick(2700);
+    expect(onSend).toHaveBeenCalledWith('hello live', 'new');
     expect(transcribe).not.toHaveBeenCalled();
     expect(hook.result.current.state).toBe('waitingReply');
   });
@@ -518,6 +498,61 @@ describe('words written while Ken talks', () => {
     expect(transcribe).toHaveBeenCalledWith('file://live.wav', { language: 'en-US' });
     expect(hook.result.current.state).toBe('confirming');
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('with Whisper chosen the live words are a preview, and Whisper writes the final text', async () => {
+    const f = fakeLive({ text: 'hello life', uri: 'file://live.wav' });
+    const { hook, queue, onSend, transcribe } = await setup({ live: { ...f.live, isFinal: async () => false } });
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    await act(async () => f.on.now?.onText('hello life'));
+    expect(hook.result.current.heard).toBe('hello life');
+    await tick(2700);
+    expect(transcribe).toHaveBeenCalledWith('file://live.wav', { language: 'en-US' });
+    expect(hook.result.current.transcript).toBe('hello there');
+    await tick(2000);
+    expect(onSend).toHaveBeenCalledWith('hello there', 'new');
+  });
+
+  it('noise never keeps his turn open: it ends when no new words come', async () => {
+    const f = fakeLive();
+    const { hook, onSend } = await setup({ live: f.live }); // the detector never says he is done
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    await act(async () => f.on.now?.onText('hello'));
+    await tick(2000);
+    await act(async () => f.on.now?.onText('hello live'));
+    await tick(2000);
+    await act(async () => f.on.now?.onText('Hello, live.')); // only punctuation
+    expect(onSend).not.toHaveBeenCalled();
+    await tick(700);
+    expect(onSend).toHaveBeenCalledWith('hello live', 'new');
+  });
+
+  it('a Whisper that takes too long does not hold the message', async () => {
+    const f = fakeLive({ text: 'hello live', uri: 'file://live.wav' });
+    const { hook, queue, onSend, transcribe } = await setup({ live: { ...f.live, isFinal: async () => false } });
+    transcribe.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    queue.push('end-of-speech');
+    await tick(100);
+    expect(hook.result.current.state).toBe('transcribing');
+    await tick(8000);
+    await tick(2000);
+    expect(onSend).toHaveBeenCalledWith('hello live', 'new');
+  });
+
+  it('when Whisper fails, the live words are sent', async () => {
+    const f = fakeLive({ text: 'hello live', uri: 'file://live.wav' });
+    const { hook, queue, onSend, transcribe } = await setup({ live: { ...f.live, isFinal: async () => false } });
+    transcribe.mockRejectedValueOnce(new Error('no model'));
+    await act(async () => hook.result.current.toggle());
+    await tick(0);
+    queue.push('end-of-speech');
+    await tick(100);
+    await tick(2000);
+    expect(onSend).toHaveBeenCalledWith('hello live', 'new');
   });
 
   it('when it does not start, the recorder does the whole talk', async () => {
@@ -565,7 +600,7 @@ describe('words written while Ken talks', () => {
     await act(async () => hook.result.current.sendNow());
     await tick(0);
     expect(f.capture.stop).toHaveBeenCalledTimes(1);
-    expect(onSend.mock.calls).toEqual([['hello live']]);
+    expect(onSend.mock.calls).toEqual([['hello live', 'new']]);
   });
 });
 
@@ -579,5 +614,146 @@ it('Send now skips the countdown', async () => {
   expect(hook.result.current.state).toBe('confirming');
   await act(async () => hook.result.current.sendNow());
   await act(async () => jest.advanceTimersByTime(3000));
-  expect(onSend.mock.calls).toEqual([['hello there']]);
+  expect(onSend.mock.calls).toEqual([['hello there', 'new']]);
+});
+
+describe('adding a message while Claude works', () => {
+  async function waiting() {
+    const s = await setup();
+    await act(async () => s.hook.result.current.toggle());
+    await flush();
+    s.queue.push('end-of-speech');
+    await act(async () => jest.advanceTimersByTime(100));
+    await flush();
+    await act(async () => s.hook.result.current.sendNow());
+    expect(s.hook.result.current.state).toBe('waitingReply');
+    return s;
+  }
+
+  it('sends it as an extra one and goes on waiting', async () => {
+    const { hook, queue, onSend } = await waiting();
+    await act(async () => hook.result.current.addMore());
+    await flush();
+    expect(hook.result.current.state).toBe('listening');
+    expect(hook.result.current.adding).toBe('extra');
+    queue.push('end-of-speech');
+    await act(async () => jest.advanceTimersByTime(100));
+    await flush();
+    await act(async () => hook.result.current.sendNow());
+    expect(onSend.mock.calls).toEqual([['hello there', 'new'], ['hello there', 'extra']]);
+    expect(hook.result.current.state).toBe('waitingReply');
+    expect(hook.result.current.adding).toBe(false);
+  });
+
+  it('with nothing said, or never mind, it goes back to waiting', async () => {
+    const { hook, queue, onSend } = await waiting();
+    await act(async () => hook.result.current.addMore());
+    await flush();
+    queue.push('no-speech-timeout');
+    await act(async () => jest.advanceTimersByTime(100));
+    expect(hook.result.current.state).toBe('waitingReply');
+    await act(async () => hook.result.current.addMore());
+    await flush();
+    await act(async () => hook.result.current.dropAdding());
+    expect(hook.result.current.state).toBe('waitingReply');
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('interrupting by voice (1.24.0)', () => {
+  const tick = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+
+  function mics() {
+    const all: { on: LiveHandlers; over: boolean; text: string; abort: jest.Mock }[] = [];
+    const start = jest.fn(async (_l: string, on: LiveHandlers, o?: { overVoice?: boolean }) => {
+      const mic = { on, over: !!o?.overVoice, text: 'hello live', abort: jest.fn(async () => {}) };
+      all.push(mic);
+      return { level: () => -20, stop: async () => ({ text: mic.text, uri: null }), abort: mic.abort };
+    });
+    return { all, live: { available: async () => true, start: start as StartLive } };
+  }
+  async function working(bargeIn = true) {
+    const m = mics();
+    const s = await setup({ live: m.live, bargeIn });
+    await act(async () => s.hook.result.current.toggle());
+    await tick(0);
+    s.queue.push('end-of-speech');
+    await tick(100);
+    expect(s.hook.result.current.state).toBe('waitingReply');
+    return { ...s, mics: m.all };
+  }
+  const say = async (mic: { on: LiveHandlers; text: string }, text: string) => {
+    mic.text = text;
+    await act(async () => mic.on.onText(text));
+  };
+
+  it('while Claude works: his words cut in and go out instead', async () => {
+    const { hook, mics, onSend } = await working();
+    expect(mics.map((m) => m.over)).toEqual([false, true]);
+    expect(hook.result.current.watching).toBe(true);
+    await say(mics[1], 'hm');
+    expect(hook.result.current.state).toBe('waitingReply');
+    await say(mics[1], 'no use blue');
+    expect(hook.result.current.state).toBe('listening');
+    expect(hook.result.current.heard).toBe('no use blue');
+    await tick(2000);
+    await say(mics[1], 'no use blue instead');
+    await tick(2000);
+    expect(onSend).toHaveBeenCalledTimes(1); // still inside his pause
+    await tick(700);
+    expect(onSend).toHaveBeenLastCalledWith('no use blue instead', 'instead');
+    expect(mics[1].abort).not.toHaveBeenCalled();
+    expect(mics).toHaveLength(3); // waiting for the next one
+  });
+
+  it('over the voice: only his words count, and only they are sent', async () => {
+    const { hook, mics, speaker, onSend } = await working();
+    await act(async () => hook.result.current.notifyReply('A car engine burns fuel in cylinders.'));
+    await tick(0);
+    expect(hook.result.current.state).toBe('speaking');
+    await say(mics[1], 'a car engine burns');
+    expect(hook.result.current.state).toBe('speaking');
+    await say(mics[1], 'a car engine burns tell me about bridges');
+    expect(speaker.stop).toHaveBeenCalled();
+    expect(hook.result.current.heard).toBe('tell me about bridges');
+    await tick(2700);
+    expect(onSend).toHaveBeenLastCalledWith('tell me about bridges', 'new');
+    await act(async () => speaker.resolveSpeak('stopped'));
+  });
+
+  it('just stop, by voice or button, stops Claude and opens a fresh mic', async () => {
+    const { hook, mics, onSend, onStopWork } = await working();
+    await say(mics[1], 'Stop');
+    await tick(2700);
+    expect(onStopWork).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.state).toBe('listening');
+    expect(mics[2].over).toBe(false);
+  });
+
+  it('the Stop button closes the waiting mic first', async () => {
+    const { hook, mics, onStopWork } = await working();
+    await act(async () => hook.result.current.stopWork());
+    await tick(0);
+    expect(onStopWork).toHaveBeenCalledTimes(1);
+    expect(mics[1].abort).toHaveBeenCalled();
+    expect(mics.map((m) => m.over)).toEqual([false, true, false]);
+  });
+
+  it('a waiting mic that keeps ending is left alone after three times', async () => {
+    const { hook, mics } = await working();
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => mics[mics.length - 1].on.onEnded('audio-capture'));
+      await tick(1000);
+    }
+    expect(mics).toHaveLength(4);
+    expect(hook.result.current.watching).toBe(false);
+    expect(hook.result.current.state).toBe('waitingReply');
+  });
+
+  it('switched off, nothing listens', async () => {
+    const { hook, mics } = await working(false);
+    expect(mics).toHaveLength(1);
+    expect(hook.result.current.watching).toBe(false);
+  });
 });

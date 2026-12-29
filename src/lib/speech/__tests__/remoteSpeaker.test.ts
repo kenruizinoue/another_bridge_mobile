@@ -16,7 +16,7 @@ it('synthesizes then plays, resolving done on finish', async () => {
   const result = speaker.speak('hello');
   await Promise.resolve();
   await Promise.resolve();
-  expect(play).toHaveBeenCalledWith('file://a.mp3', expect.any(Function));
+  expect(play).toHaveBeenCalledWith('file://a.mp3', expect.any(Function), expect.any(Function));
   finish('done');
   expect(await result).toBe('done');
 });
