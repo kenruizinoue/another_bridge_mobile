@@ -116,7 +116,7 @@ it('"now" falls back to the queue when the turn cannot take it', async () => {
   await act(async () => {
     await result.current.send('late', [], [], jest.fn(), { mode: 'now' });
   });
-  expect(m.enqueueResume).toHaveBeenCalledWith('sid', 'late', [], [], false);
+  expect(m.enqueueResume).toHaveBeenCalledWith('sid', 'late', [], [], false, false, { connectors: false });
   expect(result.current.notice).toMatch(/queued as the next message/);
   expect(result.current.steers).toEqual([]);
   await unmount();

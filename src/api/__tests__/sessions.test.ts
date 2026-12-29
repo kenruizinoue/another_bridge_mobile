@@ -195,6 +195,16 @@ describe('endpoint wrappers', () => {
     });
   });
 
+  it('enqueueResume marks a Synced message, and "now" forces it past a busy tab', async () => {
+    apiPostMock.mockResolvedValue({ ok: true });
+    await enqueueResume('sid', 'm', [], [], false, false, { synced: true });
+    expect(apiPostMock).toHaveBeenLastCalledWith(expect.anything(), { message: 'm', images: [], files: [], synced: true });
+    await enqueueResume('sid', 'm', [], [], false, false, { synced: true, now: true });
+    expect(apiPostMock.mock.calls[1][1]).toMatchObject({ synced: true, force: true });
+    await enqueueResume('sid', 'm', [], [], false, false, { connectors: false });
+    expect(apiPostMock.mock.calls[2][1]).toEqual({ message: 'm', images: [], files: [], connectors: false });
+  });
+
   it('resumeSessionStream opens the stream endpoint with message and images', () => {
     resumeSessionStream('sid', 'go', {
       onText: jest.fn(),

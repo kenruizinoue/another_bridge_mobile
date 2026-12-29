@@ -1,4 +1,11 @@
-import { cannedStatus, parseSpeechMarker, speechForReply, VOICE_MODE_SUFFIX } from '../speechReply';
+import {
+  parseSpeechMarker,
+  speechForReply,
+  speechParagraphs,
+  spokenFallback,
+  spokenSendError,
+  stripVoiceSuffix,
+} from '../speechReply';
 
 const EDIT_REPLY = [
   'I updated the hook and its test.',
@@ -38,21 +45,60 @@ it('never speaks a marker buried inside a code fence', () => {
   expect(parseSpeechMarker(reply)).toBeNull();
 });
 
-it('canned status mentions tool activity when present', () => {
-  expect(cannedStatus(0)).toBe('Done, the reply is on screen.');
-  expect(cannedStatus(1)).toBe('Done, I used 1 tool, details on screen.');
-  expect(cannedStatus(3)).toBe('Done, I used 3 tools, details on screen.');
+it('a spoken paragraph at the top runs until the blank line', () => {
+  const reply = 'SPEECH: I fixed it. Both suites pass now.\n\n## Details\n\n```ts\nx = 1\n```';
+  expect(parseSpeechMarker(reply)).toBe('I fixed it. Both suites pass now.');
 });
 
-it('speechForReply prefers the marker and falls back to canned', () => {
-  expect(speechForReply(EDIT_REPLY, 2)).toBe(
-    'I fixed the hook and its test, both suites pass now.',
+it('a spoken paragraph can wrap over several lines', () => {
+  expect(parseSpeechMarker('SPEECH: The build is done\nand it is on your phone.\n\nMore.')).toBe(
+    'The build is done and it is on your phone.',
   );
-  expect(speechForReply('No marker here.', 2)).toBe('Done, I used 2 tools, details on screen.');
 });
 
-it('the suffix is a single constant block that names the marker', () => {
-  expect(VOICE_MODE_SUFFIX).toContain('SPEECH:');
-  // One paragraph, no risk of the suffix itself spanning markers.
-  expect(VOICE_MODE_SUFFIX.trim().split('\n').length).toBe(1);
+it('a paragraph still streaming is marked incomplete', () => {
+  expect(speechParagraphs('SPEECH: Half a sent')).toEqual([{ text: 'Half a sent', complete: false }]);
+  expect(speechParagraphs('SPEECH: Done.\n\nRest')).toEqual([{ text: 'Done.', complete: true }]);
+});
+
+it('without a spoken paragraph it says the plain sentences, never code or formulas', () => {
+  const reply = [
+    'The cache was stale, so I cleared it.',
+    'Run `npm test` to check.',
+    'The ratio is x = a / b here.',
+    '',
+    '- item one',
+    '- item two',
+    '',
+    '```sh',
+    'rm -rf cache',
+    '```',
+    'It works again now.',
+  ].join('\n');
+  expect(spokenFallback(reply, 0)).toBe(
+    'The cache was stale, so I cleared it. It works again now. The rest is on screen.',
+  );
+});
+
+it('with nothing sayable it points at the screen', () => {
+  expect(spokenFallback('```js\nx\n```', 0)).toBe('Done. The reply is on screen.');
+  expect(spokenFallback('| a | b |', 3)).toBe('Done. I used 3 tools, and the details are on screen.');
+});
+
+it('speechForReply prefers the spoken paragraph', () => {
+  expect(speechForReply(EDIT_REPLY, 2)).toBe('I fixed the hook and its test, both suites pass now.');
+  expect(speechForReply('No marker here.', 2)).toBe('No marker here.');
+});
+
+it('old talk-mode messages show without the voice note', () => {
+  const old =
+    'run the tests\n\n[voice mode: end your reply with one final line starting with "SPEECH: " containing one or two short spoken sentences that summarize the reply for audio, with no code, no file paths, and no markdown]';
+  expect(stripVoiceSuffix(old)).toBe('run the tests');
+  expect(stripVoiceSuffix('plain [voice mode] text')).toBe('plain [voice mode] text');
+});
+
+it('send errors are said with what to do next', () => {
+  expect(spokenSendError('Network request failed')).toMatch(/can't reach the Mac/);
+  expect(spokenSendError('401 Unauthorized')).toMatch(/key/);
+  expect(spokenSendError('boom')).toMatch(/didn't send/);
 });

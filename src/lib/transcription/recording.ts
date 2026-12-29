@@ -62,3 +62,19 @@ export async function configureBargeInAudioSession(): Promise<void> {
     shouldRouteThroughEarpiece: false,
   });
 }
+
+/**
+ * Talk mode (ticket 38): like the recording session, but it keeps going
+ * when the screen locks, so a reply still plays and the mic still opens
+ * with the phone in a pocket.
+ */
+export async function configureTalkAudioSession(monitor = false): Promise<void> {
+  await setAudioModeAsync({
+    allowsRecording: true,
+    playsInSilentMode: true,
+    interruptionMode: monitor ? 'mixWithOthers' : 'doNotMix',
+    shouldRouteThroughEarpiece: false,
+    shouldPlayInBackground: true,
+    allowsBackgroundRecording: true,
+  });
+}

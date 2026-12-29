@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { FileEntry } from '../api/files';
@@ -21,6 +22,8 @@ export default function FilesScreen({
   gateway?: FilesGateway;
   fileActions?: FileActions;
 }) {
+  // A photo or video filling the whole screen: no header, no edges.
+  const [full, setFull] = useState(false);
   const files = useFileBrowser({ initialPath, gateway });
   // Files opens in a Modal, where SafeAreaView gets no insets on iOS, so pad
   // with the app's insets to keep the header below the status bar.
@@ -39,22 +42,24 @@ export default function FilesScreen({
       testID="files-screen"
       style={[
         styles.screen,
-        { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right },
+        full
+          ? null
+          : { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right },
       ]}
     >
-      <View style={styles.header}>
+      <View style={[styles.header, full && styles.hidden]}>
         <GlassIconButton name="chevron-back" onPress={goBack} size={40} testID="files-back" label="Back" />
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
         <GlassIconButton name="close" onPress={onClose} size={40} testID="files-close" label="Close files" />
       </View>
-      <Text style={styles.crumb} numberOfLines={1} ellipsizeMode="head">
+      <Text style={[styles.crumb, full && styles.hidden]} numberOfLines={1} ellipsizeMode="head">
         {crumb}
       </Text>
 
       {viewing && location ? (
-        <FileViewer root={location.root} entry={viewing} fileActions={fileActions} />
+        <FileViewer root={location.root} entry={viewing} fileActions={fileActions} onFullChange={setFull} />
       ) : files.loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.accent} />
@@ -125,6 +130,7 @@ function lastPart(path: string): string {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
+  hidden: { display: 'none' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

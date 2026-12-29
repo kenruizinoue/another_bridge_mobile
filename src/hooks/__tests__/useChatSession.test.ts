@@ -163,7 +163,7 @@ it('queues server-side when a turn is already running', async () => {
     await result.current.send('second', [], [], jest.fn());
   });
 
-  expect(enqueueResumeMock).toHaveBeenCalledWith('sid', 'second', [], [], false);
+  expect(enqueueResumeMock).toHaveBeenCalledWith('sid', 'second', [], [], false, false, { connectors: false });
   expect(streamMock).toHaveBeenCalledTimes(1); // no second live stream
   await waitFor(() => expect(result.current.queued).toContain('second'));
   expect(result.current.syncing).toBe(true);
@@ -182,7 +182,7 @@ it('passes images through to the stream and previews image-only sends', async ()
   });
 
   // images reach the wire call, and the optimistic turn shows a preview
-  expect(streamMock).toHaveBeenCalledWith('sid', '', expect.anything(), images, [], false);
+  expect(streamMock).toHaveBeenCalledWith('sid', '', expect.anything(), images, [], false, false, false);
   expect(result.current.turns[0].text).toBe('📎 1 attachment(s)');
 });
 
@@ -589,7 +589,7 @@ it('passes files through to the stream and previews attachment-only sends', asyn
     await result.current.send('', [], files, jest.fn());
   });
 
-  expect(streamMock).toHaveBeenCalledWith('sid', '', expect.anything(), [], files, false);
+  expect(streamMock).toHaveBeenCalledWith('sid', '', expect.anything(), [], files, false, false, false);
   expect(result.current.turns[0].text).toBe('📎 1 attachment(s)');
 });
 
@@ -610,7 +610,7 @@ it('queued sends carry files server-side', async () => {
     await result.current.send('', [], files, jest.fn());
   });
 
-  expect(enqueueResumeMock).toHaveBeenCalledWith('sid', '', [], files, false);
+  expect(enqueueResumeMock).toHaveBeenCalledWith('sid', '', [], files, false, false, { connectors: false });
   await unmount();
 });
 
@@ -700,7 +700,7 @@ it('sending while the terminal tab works goes to the queue, never a second copy'
   await act(async () => {
     await result.current.send('still waiting?', [], [], jest.fn());
   });
-  expect(enqueueResumeMock).toHaveBeenCalledWith('sid', 'still waiting?', [], [], false);
+  expect(enqueueResumeMock).toHaveBeenCalledWith('sid', 'still waiting?', [], [], false, false, { connectors: false });
   expect(streamMock).not.toHaveBeenCalled();
   await unmount();
 });
@@ -790,4 +790,14 @@ it('a failed Send anyway shows the error', async () => {
   });
   expect(result.current.sendError).toBe('Bridge returned 404.');
   await unmount();
+});
+
+it('a talk-mode send asks the bridge for a spoken answer (ticket 38)', async () => {
+  fetchMessagesMock.mockResolvedValue(page([]));
+  const { result } = await renderHook(() => useChatSession('sid'));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => {
+    await result.current.send('how is it going', [], [], () => {}, { spoken: true });
+  });
+  expect(streamMock).toHaveBeenCalledWith('sid', 'how is it going', expect.anything(), [], [], false, true, false);
 });

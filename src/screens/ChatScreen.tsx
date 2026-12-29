@@ -17,10 +17,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutgoingFile, OutgoingImage } from '../api/sessions';
 import type { SessionCard, Turn } from '../api/types';
+import ChatModePicker from '../components/ChatModePicker';
 import ChatStatusBar from '../components/ChatStatusBar';
 import Composer from '../components/Composer';
 import ConversationPill from '../components/ConversationPill';
 import GlassIconButton from '../components/GlassIconButton';
+import ModelPicker from '../components/ModelPicker';
 import QueueTray from '../components/QueueTray';
 import { LiveReplyContext, LiveReplyHeader, type LiveReply } from '../components/StreamingTurn';
 import TurnRow from '../components/TurnRow';
@@ -28,11 +30,11 @@ import useAttachments, { MAX_FILES, MAX_IMAGES } from '../hooks/useAttachments';
 import useChatSession, { type SendMode } from '../hooks/useChatSession';
 import type { QueueItem } from '../api/sessions';
 import useOpenOnMac from '../hooks/useOpenOnMac';
-import useVoiceConversation from '../hooks/useVoiceConversation';
+import useVoiceConversation, { CONFIRM_WINDOW_MS } from '../hooks/useVoiceConversation';
 import useVoiceInput from '../hooks/useVoiceInput';
 import { loadDraft, saveDraft } from '../lib/drafts';
 import { createReplyWatcher } from '../lib/voice/replyWatcher';
-import { VOICE_MODE_SUFFIX } from '../lib/voice/speechReply';
+import { QUEUED_LINE, spokenSendError } from '../lib/voice/speechReply';
 import { colors, font, mono, space } from '../theme';
 
 // The list's props stay the same object between renders (1.13.0), so the
@@ -91,15 +93,14 @@ export default function ChatScreen({
     onError: setPickError,
   });
 
-  // Hands-free conversation mode: transcripts auto-send as STREAMING
-  // turns (with the marker suffix) so the reply can be read aloud
-  // sentence-by-sentence while it generates. The schema voice flag is
-  // deliberately not used here: its guarantee costs streaming, and the
-  // live reading needs the stream. A failed send hands the text back to
-  // the draft so nothing is lost.
+  // Hands-free talk mode: transcripts auto-send as STREAMING turns marked
+  // `spoken`, so the bridge asks Claude for a short spoken answer first
+  // (ticket 38) and the phone reads only that, as it streams. Ken's words
+  // go out as he said them. A failed send hands the text back to the
+  // draft so nothing is lost.
   const voiceSend = useCallback(
     (text: string) => {
-      void chat.send(`${text}${VOICE_MODE_SUFFIX}`, [], [], () => setDraft(text));
+      void chat.send(text, [], [], () => setDraft(text), { spoken: true });
     },
     [chat],
   );
@@ -136,10 +137,14 @@ export default function ChatScreen({
     setMode('now');
   }, [draft, images, chat, session.session_id, mode]);
 
+  const synced = chat.chatMode === 'synced';
+  const typing = !!chat.queueItems[0]?.typing;
   const busy = chat.sending || chat.syncing || chat.queued.length > 0;
   // A phone turn is running, so it can take a message now or be stopped.
   const turnRunning = chat.sending || chat.live || chat.canInject;
-  const nowReason = chat.terminal?.active
+  const nowReason = synced
+    ? "Claude isn't working in the Mac tab, so the message is next in line."
+    : chat.terminal?.active
     ? 'Working in a Mac tab, so it waits in the queue.'
     : chat.held === 'limit'
       ? 'Waiting for other phone turns, so it waits in the queue.'
@@ -158,6 +163,15 @@ export default function ChatScreen({
           { text: 'Start now', onPress: go },
         ],
       );
+    } else if (chat.held === 'background') {
+      Alert.alert(
+        'Reload the Mac tab now?',
+        'A job Claude started in that tab is still running. Reloading the chat there may stop it.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Reload and send', style: 'destructive', onPress: go },
+        ],
+      );
     } else go();
   };
   const editQueued = (item: QueueItem) =>
@@ -172,11 +186,33 @@ export default function ChatScreen({
       item.text,
     );
 
-  // Live reading: while the reply streams, completed sentences are spoken
-  // as they arrive (the hook skips the end-of-turn summary when this ran).
+  // Live reading: while the reply streams, its spoken part is read aloud
+  // as it arrives (the hook skips the end-of-turn summary when this ran).
   useEffect(() => {
     if (chat.streamText) conversation.readStream(chat.streamText);
   }, [chat.streamText, conversation]);
+
+  // Talk mode never goes quiet without saying why: a failed send is
+  // spoken (then it listens again), and a message held behind a busy Mac
+  // tab says so once.
+  const waitingReply = conversation.state === 'waitingReply';
+  useEffect(() => {
+    if (waitingReply && chat.sendError) conversation.fail(spokenSendError(chat.sendError));
+  }, [waitingReply, chat.sendError, conversation]);
+  const heldNow = waitingReply && !!chat.held;
+  const toldQueued = useRef(false);
+  useEffect(() => {
+    if (!waitingReply) toldQueued.current = false;
+    else if (heldNow && !toldQueued.current) {
+      toldQueued.current = true;
+      conversation.announce(QUEUED_LINE);
+    }
+  }, [waitingReply, heldNow, conversation]);
+  const lastTool = chat.streamTools[chat.streamTools.length - 1];
+  const talkWait = useMemo(
+    () => ({ queued: heldNow, activity: lastTool ? lastTool.label || lastTool.name : null }),
+    [heldNow, lastTool],
+  );
 
   // Speak a finished reply: the watcher arms while the sent turn runs and
   // fires exactly once when the chat settles with a new assistant turn.
@@ -230,9 +266,34 @@ export default function ChatScreen({
       </Text>
       <View style={styles.header}>
         <GlassIconButton name="chevron-back" onPress={onBack} size={40} testID="chat-back" label="Back" />
-        <Text style={styles.subheader} numberOfLines={1} ellipsizeMode="head">
-          {session.project} · {session.message_count} msgs
-        </Text>
+        <View style={styles.headerInfo}>
+          <Text style={styles.subheader} numberOfLines={1} ellipsizeMode="head">
+            {session.project} · {session.message_count} msgs
+          </Text>
+          <View style={styles.chips}>
+            {chat.syncedSupported ? (
+              <ChatModePicker
+                mode={chat.chatMode}
+                connectors={chat.connectors}
+                onPick={chat.setChatMode}
+                onConnectors={chat.setConnectors}
+              />
+            ) : null}
+            {chat.model ? (
+              <ModelPicker
+                current={chat.model.current}
+                next={synced ? null : chat.model.next}
+                locked={synced}
+                note={
+                  synced
+                    ? 'In Synced, the Mac tab answers with its own model. Change it in the tab, or send /model with a name.'
+                    : 'Used from the next message; a reply already running keeps its model. The first message after a switch uses more of your limit, since the new model reads the whole chat again.'
+                }
+                onPick={(m) => chat.pickModel(m.id)}
+              />
+            ) : null}
+          </View>
+        </View>
         <GlassIconButton
           name="refresh"
           onPress={chat.refresh}
@@ -329,6 +390,8 @@ export default function ChatScreen({
           heldBy={chat.heldBy}
           terminal={chat.terminal}
           showQueueList={false}
+          typing={typing}
+          tabScreen={chat.tabScreen}
         />
         <QueueTray
           steers={chat.steers}
@@ -347,6 +410,10 @@ export default function ChatScreen({
           <ConversationPill
             state={conversation.state}
             transcript={conversation.transcript}
+            level={conversation.level}
+            caption={conversation.caption}
+            wait={talkWait}
+            confirmMs={CONFIRM_WINDOW_MS}
             onCancel={conversation.cancel}
             onInterrupt={conversation.interrupt}
             onExit={conversation.toggle}
@@ -372,7 +439,7 @@ export default function ChatScreen({
             busy={busy}
             mode={mode}
             onModeChange={setMode}
-            nowAvailable={turnRunning && !chat.terminal?.active}
+            nowAvailable={synced ? !!chat.terminal?.active : turnRunning && !chat.terminal?.active}
             nowReason={nowReason}
             running={turnRunning || !!chat.terminal?.active}
             onStop={() => void chat.stop()}
@@ -412,7 +479,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
   },
-  subheader: { flex: 1, color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
+  headerInfo: { flex: 1, gap: 3 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  subheader: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
   listWrap: { flex: 1 },
   listContent: { paddingHorizontal: space.md, paddingVertical: space.md },
   jumpPill: {

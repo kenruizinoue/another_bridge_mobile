@@ -4,6 +4,7 @@ import type { Turn } from '../api/types';
 import { colors, font, mono, space } from '../theme';
 import Markdown from './Markdown';
 import ToolLines from './ToolLines';
+import { stripVoiceSuffix } from '../lib/voice/speechReply';
 
 // One conversation turn. Claude's replies are markdown (rendered); the
 // user's turns are shown literally (what they typed, verbatim). Tool
@@ -39,7 +40,7 @@ function TurnRow({
 
       {isUser ? (
         <Text style={styles.userText} selectable>
-          {turn.text}
+          {stripVoiceSuffix(turn.text ?? '')}
         </Text>
       ) : (
         <Markdown content={turn.text ?? ''} onPathPress={onPathPress} />

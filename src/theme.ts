@@ -25,6 +25,8 @@ export const colors = {
   codeBg: '#11202b',
   codeText: '#9ecbff',
   error: '#ff6b6b',
+  // Talk mode: the phone's voice (ticket 38).
+  talk: '#d2a8ff',
 } as const;
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 } as const;

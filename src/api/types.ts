@@ -11,6 +11,7 @@ export type TerminalInfo = {
   busy: boolean;
   active: boolean;
   agents: number; // its agents that are still working
+  waiting?: boolean; // it shows a question or a permission prompt
 };
 
 export type SessionCard = {

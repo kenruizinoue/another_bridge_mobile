@@ -11,6 +11,7 @@ import {
   enqueueResume,
   fetchMessages,
   injectMessage,
+  pickModel as apiPickModel,
   releaseQueue,
   restoreQueued,
   resumeSessionStream,
@@ -18,9 +19,11 @@ import {
   runQueue as apiRunQueue,
   sendAllQueuedNow,
   sendQueuedNow,
+  setQueueMode,
   stopSession,
   stopTurn,
   type HoldReason,
+  type ModelStatus,
   type OutgoingFile,
   type OutgoingImage,
   type QueueItem,
@@ -29,6 +32,14 @@ import {
   type SteerState,
 } from '../api/sessions';
 import type { MessagesPage, TerminalInfo, ToolRef, Turn } from '../api/types';
+import {
+  effectiveMode,
+  loadChatMode,
+  NO_CHOICE,
+  saveChatMode,
+  type ChatMode,
+  type ChatModeChoice,
+} from '../lib/chatMode';
 import { loadCachedChat, peekCachedChat, saveCachedChat } from '../lib/localCache';
 import { createTextThrottle } from '../lib/streamThrottle';
 import {
@@ -46,6 +57,14 @@ import {
 // /resume/attach, a queued turn that hasn't started) and to retry a failed
 // catch-up: fast, then ease off, never slower than 15 s.
 const CATCH_UP_INTERVALS_MS = [3000, 5000, 10000, 15000];
+
+// Synced mode has no stream: the transcript is read again this often while
+// the Mac tab works or a message waits for it, and slowly while the tab is
+// quiet, so what is typed at the Mac shows up here too (ticket 41).
+// Phone mode reads at the same pace while the tab works, so its "working in
+// the Mac terminal" clears right after the reply.
+const TAB_BUSY_MS = 2500;
+const TAB_QUIET_MS = 5000;
 
 // "2026/Oct/22 AnotherSystems Marketing" -> "AnotherSystems Marketing"
 const titlesOf = (s: ResumeStatus): string[] =>
@@ -138,6 +157,16 @@ export default function useChatSession(sessionId: string) {
   const hiddenSteers = useRef(new Set<string>());
   const steerTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [paused, setPaused] = useState(false);
+  // The model the session runs on, and a pick waiting for its first reply
+  // (ticket 39). Null until the first status, or on an older bridge.
+  const [model, setModel] = useState<ModelStatus | null>(null);
+  // Phone or Synced (ticket 41): the choice saved for this chat, whether
+  // the bridge knows Synced (null until the first status), and what the
+  // Mac tab shows while a message waits on a question there.
+  const [choice, setChoice] = useState<ChatModeChoice>(NO_CHOICE);
+  const [syncedSupported, setSyncedSupported] = useState<boolean | null>(null);
+  const [tabScreen, setTabScreen] = useState<string | null>(null);
+  const chatMode = effectiveMode(choice, !!syncedSupported, !!terminal?.open);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<QueueItem | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -160,6 +189,12 @@ export default function useChatSession(sessionId: string) {
   // Mirrors `list`, so a fetch that changes nothing skips setState.
   const listRef = useRef(list);
   const catchUpRef = useRef<(fromPoll?: boolean) => Promise<void>>(async () => {});
+  // The saved choice, loaded before the first send, and the mode it gives
+  // with the newest status.
+  const choiceRef = useRef<ChatModeChoice>(NO_CHOICE);
+  const choiceLoaded = useRef<Promise<void> | null>(null);
+  const modeRef = useRef<ChatMode>('phone');
+  const statusSeen = useRef(false);
 
   // Every change to the turns goes through here. Returns whether the
   // list changed; when it didn't, nothing is set and nothing redraws.
@@ -171,6 +206,11 @@ export default function useChatSession(sessionId: string) {
     return true;
   }, []);
 
+  // The chat is open in a Mac tab, so it is followed even when the phone has
+  // nothing running, also after a check that failed: without it one network
+  // drop froze "working in the Mac terminal" on screen.
+  const followsTab = useRef(false);
+
   // Mirror the bridge's in-flight state for this session.
   const applyStatus = useCallback((s: ResumeStatus) => {
     setQueued(keepIfSame(s.queued));
@@ -180,6 +220,12 @@ export default function useChatSession(sessionId: string) {
     setTerminal(keepIfSame(s.terminal ?? null));
     setCanInject(!!s.can_inject);
     setPaused(!!s.paused);
+    setModel(keepIfSame(s.model ?? null));
+    setSyncedSupported(!!s.synced);
+    setTabScreen(s.synced?.screen ?? null);
+    statusSeen.current = true;
+    modeRef.current = effectiveMode(choiceRef.current, !!s.synced, !!s.terminal?.open);
+    followsTab.current = modeRef.current === 'synced' || !!s.terminal?.open;
     setSteers((local) => keepIfSame(mergeSteers(local, s.steers, s.running, hiddenSteers.current))(local));
   }, []);
 
@@ -259,14 +305,17 @@ export default function useChatSession(sessionId: string) {
     }
   }, []);
 
-  const schedule = useCallback(() => {
-    const idx = Math.min(pollIter.current, CATCH_UP_INTERVALS_MS.length - 1);
-    pollIter.current += 1;
-    stopPolling();
-    pollTimer.current = setTimeout(() => {
-      void catchUpRef.current(true);
-    }, CATCH_UP_INTERVALS_MS[idx]);
-  }, [stopPolling]);
+  const schedule = useCallback(
+    (fixedMs?: number) => {
+      const idx = Math.min(pollIter.current, CATCH_UP_INTERVALS_MS.length - 1);
+      pollIter.current += 1;
+      stopPolling();
+      pollTimer.current = setTimeout(() => {
+        void catchUpRef.current(true);
+      }, fixedMs ?? CATCH_UP_INTERVALS_MS[idx]);
+    },
+    [stopPolling],
+  );
 
   const stopAttach = useCallback(() => {
     attachToken.current += 1;
@@ -354,17 +403,19 @@ export default function useChatSession(sessionId: string) {
         // separately. Pages merge by index either way.
         const page = await fetchMessages(sessionId, null, PAGE_SIZE, newestIndex(listRef.current.turns), true);
         status = page.status ?? (await resumeStatus(sessionId));
-        if (!mounted.current) return;
+        // A send started while this was on its way: its stream drives the
+        // view now, and this older answer would clear it.
+        if (!mounted.current || sendCancel.current) return;
         applyPage(page);
         applyStatus(status);
-        setSendError(null);
+        if (!fromPoll) setSendError(null); // a timed check never hides an error
         setOffline(false);
       } catch {
-        if (!mounted.current) return;
+        if (!mounted.current || sendCancel.current) return;
         // Offline or ngrok reconnecting: keep the busy state and retry
         // with backoff, so the bar can't stick once the Mac is back.
         setOffline(true);
-        if (inFlight.current) schedule();
+        if (inFlight.current || followsTab.current) schedule();
         return;
       }
 
@@ -378,7 +429,7 @@ export default function useChatSession(sessionId: string) {
         } else {
           stopAttach();
           clearLiveView();
-          schedule();
+          schedule(modeRef.current === 'synced' ? TAB_BUSY_MS : undefined);
         }
       } else {
         // Nothing running and nothing queued: the latest fetch already
@@ -392,7 +443,9 @@ export default function useChatSession(sessionId: string) {
         setSteers(emptied);
         // A terminal tab is working on this session: keep pulling the
         // transcript so its replies show up here too.
-        if (status.terminal?.active) schedule();
+        const tabWorks = !!(status.terminal?.active || status.terminal?.waiting);
+        pollIter.current = 0;
+        if (followsTab.current) schedule(tabWorks ? TAB_BUSY_MS : TAB_QUIET_MS);
       }
     },
     [sessionId, applyPage, applyStatus, clearLiveView, follow, schedule, stopAttach, stopPolling],
@@ -421,7 +474,7 @@ export default function useChatSession(sessionId: string) {
   // stream's idle watchdog catches it if it died.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active' || !inFlight.current) return;
+      if (state !== 'active' || (!inFlight.current && !followsTab.current)) return;
       if (sendCancel.current && sendVoice.current) return;
       detachSend();
       void catchUp();
@@ -461,6 +514,26 @@ export default function useChatSession(sessionId: string) {
     }
   }, [catchUp, detachSend]);
 
+  // The choice kept on the phone for this chat, read once.
+  const loadChoice = useCallback(() => {
+    choiceLoaded.current ??= loadChatMode(sessionId).then((saved) => {
+      choiceRef.current = saved;
+      if (mounted.current) setChoice(saved);
+    });
+    return choiceLoaded.current;
+  }, [sessionId]);
+  useEffect(() => void loadChoice(), [loadChoice]);
+
+  const changeChoice = useCallback(
+    (change: Partial<ChatModeChoice>) => {
+      const next = { ...choiceRef.current, ...change };
+      choiceRef.current = next;
+      setChoice(next);
+      void saveChatMode(sessionId, next);
+    },
+    [sessionId],
+  );
+
   // Send a message. If nothing is in flight, stream it live. If a turn is
   // already running or messages are queued, QUEUE it server-side: the
   // bridge keeps advancing the conversation even if the phone locks, and
@@ -472,16 +545,52 @@ export default function useChatSession(sessionId: string) {
       images: OutgoingImage[],
       files: OutgoingFile[],
       restore: () => void,
-      options?: { voice?: boolean; mode?: SendMode },
+      options?: { voice?: boolean; mode?: SendMode; spoken?: boolean },
     ) => {
       if (!message && images.length === 0 && files.length === 0) return;
       setSendError(null);
       setNotice(null);
       setSpeech(null);
       const voice = options?.voice ?? false;
+      const spoken = options?.spoken ?? false;
       const mode = options?.mode ?? 'after';
 
       const preview = message || `📎 ${images.length + files.length} attachment(s)`;
+
+      // The mode has to be known before anything goes out: a message sent
+      // the moment the chat opens must not take the wrong way.
+      if (!statusSeen.current) {
+        await loadChoice();
+        try {
+          const s = await resumeStatus(sessionId);
+          if (mounted.current) applyStatus(s);
+        } catch {
+          // The send below reports that the Mac can't be reached.
+        }
+        if (!mounted.current) return;
+      }
+      // Talk mode needs the word by word reply, so it always uses Phone.
+      if (modeRef.current === 'synced' && !voice && !spoken) {
+        setQueued((q) => [...q, preview]);
+        setSyncing(true);
+        inFlight.current = true;
+        try {
+          await enqueueResume(sessionId, message, images, files, false, false, { synced: true, now: mode === 'now' });
+        } catch (e) {
+          if (!mounted.current) return;
+          inFlight.current = false;
+          setSyncing(false);
+          restore();
+          await catchUp();
+          if (mounted.current) setSendError(e instanceof Error ? e.message : String(e));
+          return;
+        }
+        // Used once, Synced stays this chat's mode, also after its tab closes.
+        if (choiceRef.current.mode !== 'synced') changeChoice({ mode: 'synced' });
+        if (mounted.current) void catchUp();
+        return;
+      }
+      const connectors = choiceRef.current.connectors;
       // A terminal tab working on this session counts as busy: the bridge
       // queues the message until the tab is done, never a second copy.
       const busy = sending || syncing || live || queued.length > 0 || !!terminal?.active;
@@ -506,7 +615,7 @@ export default function useChatSession(sessionId: string) {
         setQueued((q) => [...q, preview]); // optimistic; status polls reconcile
         inFlight.current = true;
         try {
-          await enqueueResume(sessionId, message, images, files, voice);
+          await enqueueResume(sessionId, message, images, files, voice, spoken, { connectors });
         } catch (e) {
           setQueued((q) => {
             const i = q.lastIndexOf(preview);
@@ -584,6 +693,7 @@ export default function useChatSession(sessionId: string) {
             // bad key): roll back so the message isn't lost.
             rollback();
             setSendError(msg);
+            if (followsTab.current) schedule(TAB_QUIET_MS);
           },
           onDone: async () => {
             if (!mine()) return;
@@ -607,9 +717,23 @@ export default function useChatSession(sessionId: string) {
         images,
         files,
         voice,
+        spoken,
+        connectors,
       );
     },
-    [sending, syncing, live, queued.length, terminal, canInject, sessionId, catchUp, stopAttach, streamBuffer, updateList],
+    [
+      sending, syncing, live, queued.length, terminal, canInject, sessionId, applyStatus, catchUp, changeChoice,
+      loadChoice, markSteer, schedule, stopAttach, streamBuffer, updateList,
+    ],
+  );
+
+  // Throws when the bridge refuses, so the sheet can say why.
+  const pickModel = useCallback(
+    async (id: string) => {
+      const status = await apiPickModel(sessionId, id);
+      if (mounted.current) setModel(status);
+    },
+    [sessionId],
   );
 
   // "Send anyway": run the queued messages now instead of waiting for the
@@ -655,6 +779,20 @@ export default function useChatSession(sessionId: string) {
     );
   }, [act, sessionId, sending, live, canInject, terminal, streamBuffer]);
   const resumeQueue = useCallback(() => act(() => apiRunQueue(sessionId)), [act, sessionId]);
+
+  // Phone or Synced for this chat, from now on. Messages still waiting go
+  // the new way too.
+  const setChatMode = useCallback(
+    (mode: ChatMode) => {
+      changeChoice({ mode });
+      modeRef.current = effectiveMode(choiceRef.current, !!syncedSupported, !!terminal?.open);
+      const how = { synced: mode === 'synced', connectors: choiceRef.current.connectors };
+      if (queueItems.length > 0) void act(() => setQueueMode(sessionId, how));
+      else void catchUp();
+    },
+    [act, catchUp, changeChoice, queueItems.length, sessionId, syncedSupported, terminal],
+  );
+  const setConnectors = useCallback((connectors: boolean) => changeChoice({ connectors }), [changeChoice]);
 
   const noteSent = useCallback((item: QueueItem | undefined, status: string) => {
     if (status === 'sent_mid_turn' && item) {
@@ -737,6 +875,7 @@ export default function useChatSession(sessionId: string) {
     let cancelled = false;
     (async () => {
       await applyLatest();
+      await loadChoice();
       if (cancelled) return;
       try {
         const status = await resumeStatus(sessionId);
@@ -745,7 +884,7 @@ export default function useChatSession(sessionId: string) {
         if (status.running || status.queue_count > 0) {
           inFlight.current = true;
           void catchUp();
-        } else if (status.terminal?.active) {
+        } else if (status.terminal?.open || modeRef.current === 'synced') {
           void catchUp(); // follow the terminal tab's replies
         }
       } catch {
@@ -755,7 +894,7 @@ export default function useChatSession(sessionId: string) {
     return () => {
       cancelled = true;
     };
-  }, [applyLatest, applyStatus, catchUp, sessionId]);
+  }, [applyLatest, applyStatus, catchUp, loadChoice, sessionId]);
 
   return {
     // conversation
@@ -797,5 +936,14 @@ export default function useChatSession(sessionId: string) {
     streamText,
     streamTools,
     speech,
+    model,
+    pickModel,
+    // 1.17.0: Phone or Synced
+    chatMode,
+    syncedSupported: !!syncedSupported,
+    connectors: choice.connectors,
+    setChatMode,
+    setConnectors,
+    tabScreen,
   };
 }

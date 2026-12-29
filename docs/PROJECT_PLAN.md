@@ -133,6 +133,12 @@ the bundle. After this pass:
 | 33 | Bridge over Tailscale | Done (2026-11-30) |
 | 34 | Fast long chats: memoized rows, merge by index, local cache | Done (2026-11-30) |
 | 35 | Light file lists and one request per check | Done (2026-11-30) |
+| 36 | Tables and full markdown in replies, also while streaming | Done (2026-12-05) |
+| 37 | Code blocks scroll sideways instead of wrapping | Done (2026-12-16) |
+| 38 | Talk mode: spoken answers, clear steps, never silent | Done (2026-12-24), installed 2026-12-25 |
+| 39 | See and pick the model | Done (2026-12-25), installed 2026-12-25 |
+| 40 | Zoom, turn and full screen for photos and videos | Done (2026-12-26) |
+| 41 | Phone and Synced chat modes (1.17.0); the Mac tab label clears in seconds and never sticks (1.17.1) | Done (2026-12-28), installed 2026-12-28 |
 
 ## Phase 1: no secrets, safe by default
 
@@ -1003,6 +1009,188 @@ a running status keeps the chat busy, the older-bridge fallback), and
 Acceptance criteria:
 
 - 442 tests pass and the typecheck is clean.
+
+### Ticket 36 - Tables and full markdown in replies, also while streaming
+
+Status: Done (2026-12-05), in 1.14.1. Ken: "Streamed AI Reply Markdown not
+Rendering Properly or tables built with | and - _ kinda not shown
+properly on mobile fix it".
+
+Objective:
+
+- Tables showed as raw `|` and `---` text folded into one paragraph. The
+  live reply was plain text, so `**` and pipes showed until the turn
+  ended. Rules, quotes, links, nested and task lists, `_` emphasis and
+  `~~~` fences were not parsed either.
+
+Work:
+
+- `src/lib/markdown.ts`: GitHub-style tables (alignment, optional outer
+  pipes, `\|`, pipes inside code kept, short rows padded, `<br>` as a line
+  break), rules, block quotes (parsed again inside), list indent and task
+  boxes, list continuation lines, links, strikethrough, `_` and `__`
+  emphasis with word-boundary rules (snake_case and paths stay text),
+  `***`, escapes, `~~~` and longer fences, indented fences, closing `#`s
+  on headings. Inline parsing is now a small scanner instead of one regex.
+  `displayWidth` and `columnChars` size table columns in monospace
+  characters (CJK and emoji count two). No `\p{...}` regex classes, which
+  Hermes may not support.
+- `src/components/Markdown.tsx`: a table is a grid of fixed-width columns
+  (longest cell, at most 28 characters, longer cells wrap) inside a
+  sideways ScrollView; links open in Safari or, for a file path, in Files.
+  Bold and italic text is parsed again, so code inside bold draws as code.
+- `StreamingTurn` renders `<Markdown live />`, which parses each new text
+  without filling the parse cache with drafts.
+
+Tests: `markdown.test.ts` (tables, rows, rules, quotes, lists, tasks,
+inline marks, fences, widths), `Markdown.test.tsx` (grid with no pipes
+left, rule and quote, task boxes and nesting, code in bold, links),
+`StreamingTurn.test.tsx` (a half-sent table while streaming), and the
+render-count test now counts saved turns only.
+
+Checked on 206 real replies with tables from Ken's transcripts: 211 tables
+found, none left as raw text, 19 ms to parse them all.
+
+Acceptance criteria:
+
+- 463 tests pass and the typecheck is clean.
+
+### Ticket 37 - Code blocks scroll sideways instead of wrapping
+
+Status: Done (2026-12-16), in 1.14.2. Ken: "when showing code, show in a
+scrollable horizontal container instead of breaking the lines into
+multiple one".
+
+Objective:
+
+- A code line wider than the screen wrapped onto the next line, so
+  trailing comments broke away from their code and lost their alignment.
+
+Work:
+
+- `src/components/Markdown.tsx`: a code block is a sideways ScrollView
+  with the box styles; the padding sits on the scrolled content so a long
+  line's end scrolls fully into view. Chat replies, the live streaming
+  reply and markdown files in Files all use it.
+
+Tests: `Markdown.test.tsx` (a long code line sits in a sideways scroll,
+unchanged).
+
+Acceptance criteria:
+
+- 464 tests pass and the typecheck is clean.
+
+### Ticket 38 - Talk mode: spoken answers, clear steps, never silent
+
+Status: Done (2026-12-24) in 1.15.0, with bridge ticket 38; installed
+2026-12-25. Ken: "the talkback experience is too bad ... only talk worth things
+replied (no formula ... code or math) ... add ui ux that signals where you
+are, if listening, sending, replying" and "talkback mode not replying on
+phone".
+
+Objective:
+
+- Talk mode says a short spoken answer and shows the rest; it never goes
+  quiet without saying why; the screen always says which step it is on.
+
+Audit (what was wrong):
+
+- The reader spoke every sentence of the streaming reply outside code
+  fences, so lists, formulas and paths were read out, and the SPEECH
+  summary was then skipped because something had been spoken.
+- Barge-in was on by default and the mic stayed open while Claude
+  thought. Claude did write SPEECH lines (seen in the transcripts, Ken
+  using it in the car), but any noise above -35 dB moved the loop to
+  listening, so the reply was never spoken.
+- Leaving talk mode mid-reply left the reader cancelled, muting the next
+  reply. A failed send left the bar on "Thinking" forever. Auto-lock
+  suspended the app mid-turn. A fixed -35 dB threshold kept the mic open
+  in a car until the 3 minute cap.
+- The "[voice mode: ...]" note was appended to Ken's message, so it showed
+  in the chat and in the Mac session.
+
+Work:
+
+- `spoken: true` on `/resume/stream` and `/resume/queue` (bridge adds the
+  spoken-reply note to the system prompt); the suffix is gone and
+  `stripVoiceSuffix` hides it on old turns.
+- `lib/voice/speechReply.ts`: SPEECH paragraphs (multi-line, incomplete
+  while streaming), a plain-sentence fallback, spoken send errors.
+  `streamReader.ts` reads only SPEECH sentences, waits on a trailing "3.",
+  flushes the tail at the end, and queues announcements.
+- `useVoiceConversation.ts`: no mic while thinking, barge-in only while
+  speaking (default off), cues, keep-awake, mic level, caption, `fail`,
+  `announce`, fresh reader per send, background-capable audio session.
+- `silenceDetector.ts`: optional calibration (450 ms) sets the bar 10 dB
+  over the room's quietest level, never below -35 dB.
+- `ConversationPill.tsx`: the step track and per-step detail;
+  `Markdown.tsx` shows the SPEECH paragraph as its own row.
+- `lib/voice/cues.ts` with four generated WAV cues in `assets/earcons/`,
+  plus `expo-haptics` and `expo-keep-awake` as direct dependencies.
+
+Check on the phone: talk in the car and at home; the reply is spoken
+(only the short part); the bar shows each step; a lock by hand keeps
+working; turning on barge-in in Settings doesn't cut the reply by itself.
+
+### Ticket 39 - See and pick the model
+
+Status: Done (2026-12-25) in 1.15.0, with bridge ticket 39; installed
+2026-12-25. Ken: "add a way to select models and current model used by the phone".
+
+Work:
+
+- `components/ModelPicker.tsx`: the chip and its sheet, used in the chat
+  header and on the new-session form. The list loads when the sheet opens.
+- `useChatSession`: `model` (from `/resume/status`) and `pickModel`. An
+  older bridge sends no model, and the chip stays hidden.
+- `newSessionStream` sends `model` only after a pick.
+
+### Ticket 40 - Zoom, turn and full screen for photos and videos
+
+Status: Done (2026-12-26) in 1.16.0. App only, no bridge change. Ken: "so
+i can zoom and rotate image or video when seeing them, i want horizontal
+mode for video since many 1080p".
+
+Work:
+
+- `lib/media/rotation.ts`: which way to open, sizes and safe edges when
+  turned.
+- `components/ZoomArea.tsx`: iOS's own scroll view zoom, plus double tap.
+- `components/MediaViewer.tsx`: the stage, its Rotate and Full screen
+  buttons. Full screen grows the same view (`FilesScreen` hides its header)
+  instead of opening a second one, where a paused video stayed black.
+- `components/VideoControls.tsx`: the play bar.
+
+Decision: the app stays locked to portrait and the viewer turns its own
+content. Real landscape needs a new native module and every other screen
+locked by hand, and would not work with the rotation lock on. The cost:
+tilting the phone does nothing by itself; the button and the automatic
+turn for wide media do the work.
+
+### Ticket 41 - Phone and Synced chat modes
+
+Status: Built (2026-12-28) in 1.17.0, with bridge ticket 40. Ken: "i prefer
+typing into iTerm so when i go to the mac i can see in the actual session
+typed my things", then "phone vs synced, add explanation to each mode".
+
+Work:
+
+- `lib/chatMode.ts`: the choice per chat, kept on the phone. Not picked =
+  Synced when a tab is open, else Phone. The first Synced message pins it,
+  so closing the tab on the Mac doesn't change the mode.
+- `components/ChatModePicker.tsx`: the label, the two explanations and the
+  connectors switch.
+- `useChatSession`: a Synced message always goes to the bridge's queue
+  with `synced`, never to a stream. "Now" while the tab works sends
+  `force`. The transcript is read every 2.5 s while the tab works or a
+  message waits, every 10 s while it is quiet. A message sent before the
+  first status waits for it, so it can't take the wrong way.
+- `ChatStatusBar`: one line per reason a message waits, plus the tab's
+  screen for a question.
+- The model sheet is read only in Synced: the tab has its own model.
+
+Decision: talk mode always uses Phone, since it speaks the reply while it
+streams. Answering a question in the tab from the phone is not built.
 
 ## Optional, not scheduled
 

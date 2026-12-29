@@ -13,7 +13,8 @@ export type ConversationState =
   | 'speaking';
 
 export type ConversationEffect =
-  | { kind: 'startCapture' }
+  // quiet: reopen the mic without the "your turn" chime (a silent retry)
+  | { kind: 'startCapture'; quiet?: boolean }
   | { kind: 'stopCapture' } // stop the recorder and transcribe the clip
   | { kind: 'abortCapture' } // stop and discard, no transcription
   | { kind: 'send'; text: string }
@@ -57,7 +58,7 @@ export function createConversationMachine() {
     /** The silence detector gave up waiting for any speech. */
     onNoSpeech(): ConversationEffect[] {
       if (state !== 'listening') return [];
-      return [{ kind: 'abortCapture' }, { kind: 'startCapture' }];
+      return [{ kind: 'abortCapture' }, { kind: 'startCapture', quiet: true }];
     },
 
     /** Transcription finished; blank results re-listen instead of sending. */
@@ -65,8 +66,10 @@ export function createConversationMachine() {
       if (state !== 'transcribing') return [];
       const cleaned = text?.trim() ?? '';
       if (!cleaned) {
+        // Only noise: listen again without the chime, so a loud room or a
+        // car doesn't chime over and over.
         state = 'listening';
-        return [{ kind: 'startCapture' }];
+        return [{ kind: 'startCapture', quiet: true }];
       }
       state = 'confirming';
       pendingTranscript = cleaned;
@@ -95,6 +98,15 @@ export function createConversationMachine() {
       if (state !== 'waitingReply') return [];
       state = 'speaking';
       return [{ kind: 'speak', text: speechText }];
+    },
+
+    /** The message never reached the Mac: say why, then listen again so
+     *  Ken can retry by talking (ticket 38). Before this the loop sat on
+     *  "Thinking" forever. */
+    onSendFailed(message: string): ConversationEffect[] {
+      if (state !== 'waitingReply') return [];
+      state = 'speaking';
+      return [{ kind: 'speak', text: message }];
     },
 
     /** Playback finished naturally. */

@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { HoldReason } from '../api/sessions';
+import type { HoldReason, SyncedHold } from '../api/sessions';
 import type { TerminalInfo } from '../api/types';
 import { colors, font, mono, space } from '../theme';
 
@@ -40,6 +41,35 @@ export function workingLabel({
   return 'claude is working on the Mac…';
 }
 
+// Synced mode: why a message is not in the Mac tab yet, and what to do.
+export function syncedHoldLabel(held: SyncedHold): string {
+  switch (held) {
+    case 'opening':
+      return 'opening the chat in iTerm…';
+    case 'trust':
+      return 'The new Mac tab asks if you trust the folder. Answer it at the Mac, or switch to Phone.';
+    case 'question':
+      return 'Claude is waiting for an answer in the Mac tab. Answer it there, or switch to Phone.';
+    case 'tab_busy':
+      return 'Claude is working in the Mac tab. Your message goes in when it finishes.';
+    case 'background':
+      return 'The Mac tab has to reload this chat first, and a job it started is still running. It waits for the job; Send now reloads anyway.';
+    case 'draft':
+      return 'The Mac tab has unsent text, so nothing is typed over it. Send or clear it there, or switch to Phone.';
+    case 'no_tab':
+      return "This chat isn't in an iTerm tab the Mac can type into. Switch to Phone to send it.";
+    case 'unconfirmed':
+      return 'Typed into the Mac tab, but it never showed up in the chat. Check the tab before you tap Send now.';
+  }
+}
+
+const SYNCED_HOLDS: readonly string[] = [
+  'opening', 'trust', 'question', 'tab_busy', 'background', 'draft', 'no_tab', 'unconfirmed',
+];
+const isSyncedHold = (held: HoldReason | null): held is SyncedHold => !!held && SYNCED_HOLDS.includes(held);
+// These clear by themselves; the others need Ken.
+const MOVES_ALONE: readonly string[] = ['opening', 'tab_busy'];
+
 // "A", "A and B", "A, B and C"
 function joinNames(names: string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -48,6 +78,7 @@ function joinNames(names: string[]): string {
 // "working in the Mac terminal, 2 agents running"
 export function terminalLabel(terminal: TerminalInfo): string {
   const agents = terminal.agents === 1 ? '1 agent running' : `${terminal.agents} agents running`;
+  if (terminal.waiting) return 'Claude is waiting for an answer in the Mac tab';
   return terminal.agents > 0 ? `working in the Mac terminal, ${agents}` : 'working in the Mac terminal';
 }
 
@@ -64,6 +95,8 @@ export default function ChatStatusBar({
   terminal = null,
   onSendAnyway,
   showQueueList = true,
+  typing = false,
+  tabScreen = null,
 }: {
   queued: string[];
   sending: boolean;
@@ -77,7 +110,10 @@ export default function ChatStatusBar({
   terminal?: TerminalInfo | null;
   onSendAnyway?: () => void;
   showQueueList?: boolean; // false when QueueTray shows the queue (1.9.0)
+  typing?: boolean; // a message is being typed into the Mac tab (Synced)
+  tabScreen?: string | null; // what the Mac tab shows while it waits on Ken
 }) {
+  const syncedHold = !offline && !typing && queued.length > 0 && isSyncedHold(held) ? held : null;
   const waiting = queued.length > 0 && !!held && !sending && !live;
   return (
     <>
@@ -91,7 +127,25 @@ export default function ChatStatusBar({
         </View>
       ) : null}
 
-      {sending || syncing ? (
+      {(typing || syncedHold) && !sending && !live ? (
+        <View style={styles.syncedBar} testID="synced-hold">
+          {tabScreen && syncedHold ? (
+            <Text style={styles.tabScreen} testID="synced-screen">
+              {tabScreen}
+            </Text>
+          ) : null}
+          <View style={styles.syncedRow}>
+            {!syncedHold || MOVES_ALONE.includes(syncedHold) ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : (
+              <Ionicons name="alert-circle-outline" size={16} color={colors.accent} />
+            )}
+            <Text style={styles.workingText}>
+              {syncedHold ? syncedHoldLabel(syncedHold) : 'typing it into the Mac tab…'}
+            </Text>
+          </View>
+        </View>
+      ) : sending || syncing ? (
         // Persists until the run truly finishes (the `done` event, or
         // catch-up seeing running=false AND the queue empty).
         <View style={styles.bar}>
@@ -110,12 +164,14 @@ export default function ChatStatusBar({
             </Pressable>
           ) : null}
         </View>
-      ) : terminal?.active ? (
+      ) : terminal?.active || terminal?.waiting ? (
         // A terminal tab is working on this session. New messages wait in
         // the bridge's queue until it's done, and its replies show here.
         <View style={styles.bar}>
           <ActivityIndicator size="small" color={colors.textDim} />
-          <Text style={styles.workingText}>{terminalLabel(terminal)}</Text>
+          <Text style={styles.workingText}>
+            {offline ? 'can’t reach the Mac, checking again…' : terminalLabel(terminal)}
+          </Text>
         </View>
       ) : sendError ? (
         <View style={styles.bar}>
@@ -138,6 +194,26 @@ const styles = StyleSheet.create({
     backgroundColor: colors.inputBg,
     borderTopWidth: 1,
     borderTopColor: colors.divider,
+  },
+  syncedBar: {
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    backgroundColor: colors.inputBg,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  syncedRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  tabScreen: {
+    color: colors.textBody,
+    fontSize: font.tiny,
+    lineHeight: 15,
+    fontFamily: mono,
+    padding: space.sm,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
   },
   workingText: { color: colors.textDim, fontSize: font.small, fontFamily: mono, flexShrink: 1 },
   sendAnyway: {

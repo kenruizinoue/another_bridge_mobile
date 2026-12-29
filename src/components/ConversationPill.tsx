@@ -1,61 +1,198 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ConversationState } from '../lib/voice/conversationMachine';
 import { colors, font, mono, space } from '../theme';
 import GlassIconButton from './GlassIconButton';
 
-const STATE_LABEL: Record<Exclude<ConversationState, 'idle'>, string> = {
-  listening: 'Listening…',
-  transcribing: 'Transcribing…',
-  confirming: 'Sending in a moment…',
-  waitingReply: 'Thinking… tap to silence',
-  speaking: 'Speaking… tap to interrupt',
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/** While waiting: is the message queued behind a busy Mac tab, or is
+ *  Claude working on it? `activity` is the latest tool step, if any. */
+export type TalkWait = { queued: boolean; activity: string | null };
+
+const STEPS = ['You', 'Claude', 'Reply'] as const;
+
+type Look = {
+  step: 0 | 1 | 2;
+  color: string;
+  icon: IoniconName | 'spinner';
+  title: string;
+  hint: string | null;
 };
 
-// Replaces the composer while conversation mode is on: one pill showing
-// the loop state, the pending transcript with its cancel window, and the
-// exit button. Tapping the pill during speech interrupts the voice and
-// hands the turn back to the user. Pure presentation; the hook owns state.
+function viewFor(state: Exclude<ConversationState, 'idle'>, wait: TalkWait): Look {
+  switch (state) {
+    case 'listening':
+      return { step: 0, color: colors.user, icon: 'mic', title: 'Your turn, talk now', hint: null };
+    case 'transcribing':
+      return { step: 0, color: colors.user, icon: 'spinner', title: 'Writing down what you said', hint: null };
+    case 'confirming':
+      return { step: 0, color: colors.user, icon: 'arrow-up-circle', title: 'Sending…', hint: null };
+    case 'waitingReply':
+      return wait.queued
+        ? { step: 1, color: colors.textDim, icon: 'time-outline', title: 'Queued, the Mac is busy', hint: 'It runs when the Mac tab is done' }
+        : { step: 1, color: colors.accent, icon: 'spinner', title: 'Claude is working', hint: 'Tap to silence' };
+    case 'speaking':
+      return { step: 2, color: colors.talk, icon: 'volume-high', title: 'Speaking', hint: 'Tap to cut it and talk' };
+  }
+}
+
+function clock(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+// Five bars that follow the mic level while it's Ken's turn.
+const BAR_SHAPE = [0.45, 0.75, 1, 0.75, 0.45];
+function LevelBars({ level, color }: { level: number; color: string }) {
+  return (
+    <View style={styles.bars} testID="talk-level">
+      {BAR_SHAPE.map((k, i) => (
+        <View key={i} style={[styles.bar, { height: 4 + Math.round(level * k * 18), backgroundColor: color }]} />
+      ))}
+    </View>
+  );
+}
+
+// The send countdown: a line that empties over the cancel window.
+function Countdown({ ms, color }: { ms: number; color: string }) {
+  const progress = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    progress.setValue(1);
+    const anim = Animated.timing(progress, {
+      toValue: 0,
+      duration: ms,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [ms, progress]);
+  const width = progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
+  return (
+    <View style={styles.track}>
+      <Animated.View style={[styles.fill, { width, backgroundColor: color }]} />
+    </View>
+  );
+}
+
+// Seconds since Claude got the message.
+function useElapsed(running: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) {
+      setSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return seconds;
+}
+
+// Talk mode's bar (replaces the composer while it's on). It always says
+// where the loop is: a three-step track (You, Claude, Reply), a colored
+// icon and title, and the detail for that step: the mic level while Ken
+// talks, what he said with a send countdown and Cancel, what Claude is
+// doing and for how long, and the words being spoken. Tapping it while
+// Claude works or speaks silences the voice. Pure presentation.
 export default function ConversationPill({
   state,
   transcript,
+  level = 0,
+  caption = null,
+  wait = { queued: false, activity: null },
+  confirmMs = 2000,
   onCancel,
   onInterrupt,
   onExit,
 }: {
   state: ConversationState;
   transcript: string | null;
+  level?: number;
+  caption?: string | null;
+  wait?: TalkWait;
+  confirmMs?: number;
   onCancel: () => void;
   onInterrupt: () => void;
   onExit: () => void;
 }) {
+  const elapsed = useElapsed(state === 'waitingReply');
   if (state === 'idle') return null;
+  const v = viewFor(state, wait);
+  const title = state === 'waitingReply' && !wait.queued ? `${v.title} · ${clock(elapsed)}` : v.title;
+  const tappable = state === 'speaking' || state === 'waitingReply';
+
+  let detail: React.ReactNode = null;
+  if (state === 'listening') detail = <LevelBars level={level} color={v.color} />;
+  else if (state === 'confirming' && transcript) {
+    detail = (
+      <>
+        <Text style={styles.said} numberOfLines={3} testID="conversation-transcript">
+          “{transcript}”
+        </Text>
+        <Countdown ms={confirmMs} color={v.color} />
+      </>
+    );
+  } else if (state === 'waitingReply') {
+    const line = caption ?? (wait.queued ? v.hint : (wait.activity ?? 'Thinking'));
+    detail = (
+      <Text style={[styles.detail, caption ? styles.caption : null]} numberOfLines={2} testID="talk-detail">
+        {line}
+      </Text>
+    );
+  } else if (state === 'speaking' && caption) {
+    detail = (
+      <Text style={[styles.detail, styles.caption]} numberOfLines={3} testID="talk-caption">
+        {caption}
+      </Text>
+    );
+  }
+
   return (
     <View style={styles.wrap}>
       <Pressable
         testID="conversation-pill"
-        style={styles.pill}
-        onPress={state === 'speaking' || state === 'waitingReply' ? onInterrupt : undefined}
+        accessibilityRole={tappable ? 'button' : undefined}
+        accessibilityLabel={title}
+        accessibilityLiveRegion="polite"
+        style={[styles.pill, { borderColor: v.color }]}
+        onPress={tappable ? onInterrupt : undefined}
       >
-        <Ionicons
-          name={state === 'speaking' ? 'volume-high' : 'pulse'}
-          size={16}
-          color={colors.accent}
-        />
-        <View style={styles.body}>
-          <Text style={styles.label}>{STATE_LABEL[state]}</Text>
-          {state === 'confirming' && transcript ? (
-            <Text style={styles.transcript} numberOfLines={2} testID="conversation-transcript">
-              {transcript}
+        <View style={styles.steps}>
+          {STEPS.map((name, i) => (
+            <View key={name} style={styles.step}>
+              <View style={[styles.dot, i <= v.step ? { backgroundColor: i === v.step ? v.color : colors.textFaint } : null]} />
+              <Text style={[styles.stepText, i === v.step ? { color: v.color } : null]}>{name}</Text>
+            </View>
+          ))}
+          <View style={styles.spacer} />
+          <GlassIconButton name="close" onPress={onExit} size={30} testID="conversation-exit" label="Leave talk mode" />
+        </View>
+        <View style={styles.row}>
+          <View style={[styles.badge, { backgroundColor: `${v.color}22` }]}>
+            {v.icon === 'spinner' ? (
+              <ActivityIndicator size="small" color={v.color} />
+            ) : (
+              <Ionicons name={v.icon} size={22} color={v.color} />
+            )}
+          </View>
+          <View style={styles.body}>
+            <Text style={[styles.title, { color: v.color }]} testID="talk-title">
+              {title}
             </Text>
+            {detail}
+            {v.hint && !(wait.queued && state === 'waitingReply') ? <Text style={styles.hint}>{v.hint}</Text> : null}
+          </View>
+          {state === 'confirming' ? (
+            <Pressable testID="conversation-cancel" onPress={onCancel} hitSlop={8} style={styles.cancel}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           ) : null}
         </View>
-        {state === 'confirming' ? (
-          <Pressable testID="conversation-cancel" onPress={onCancel} hitSlop={8} style={styles.cancel}>
-            <Text style={styles.cancelText}>Cancel</Text>
-          </Pressable>
-        ) : null}
-        <GlassIconButton name="close" onPress={onExit} size={32} testID="conversation-exit" />
       </Pressable>
     </View>
   );
@@ -70,22 +207,34 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderRadius: 18,
+    borderWidth: 1.5,
     backgroundColor: colors.inputBg,
     paddingHorizontal: space.md,
-    paddingVertical: space.sm,
+    paddingTop: space.sm,
+    paddingBottom: space.md,
+    gap: space.sm,
   },
-  body: { flex: 1 },
-  label: { color: colors.textBody, fontSize: font.body, fontFamily: mono },
-  transcript: { color: colors.textDim, fontSize: font.small, fontFamily: mono, marginTop: 2 },
+  steps: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  step: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.border },
+  stepText: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
+  spacer: { flex: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  badge: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  body: { flex: 1, gap: 4 },
+  title: { fontSize: font.title, fontFamily: mono, fontWeight: '600' },
+  detail: { color: colors.textDim, fontSize: font.body, fontFamily: mono },
+  caption: { color: colors.textBody },
+  said: { color: colors.textBody, fontSize: font.body, fontFamily: mono },
+  hint: { color: colors.textFaint, fontSize: font.tiny, fontFamily: mono },
+  bars: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 24 },
+  bar: { width: 5, borderRadius: 3 },
+  track: { height: 3, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden' },
+  fill: { height: 3 },
   cancel: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.borderStrong,

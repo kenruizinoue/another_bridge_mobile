@@ -21,15 +21,35 @@ it('renders nothing when idle', async () => {
   expect(screen.queryByTestId('conversation-pill')).toBeNull();
 });
 
-it('shows the loop state label', async () => {
-  await render(pill({ state: 'listening' }));
-  expect(screen.getByText('Listening…')).toBeTruthy();
+it('says whose turn it is, with the step track and the mic level', async () => {
+  await render(pill({ state: 'listening', level: 0.5 }));
+  expect(screen.getByTestId('talk-title')).toHaveTextContent('Your turn, talk now');
+  expect(screen.getByTestId('talk-level')).toBeTruthy();
+  expect(screen.getByText('You')).toBeTruthy();
+  expect(screen.getByText('Claude')).toBeTruthy();
+  expect(screen.getByText('Reply')).toBeTruthy();
+});
+
+it('while Claude works it shows what it is doing', async () => {
+  await render(pill({ state: 'waitingReply', wait: { queued: false, activity: 'Read ChatScreen.tsx' } }));
+  expect(screen.getByTestId('talk-title')).toHaveTextContent(/Claude is working · 0:00/);
+  expect(screen.getByTestId('talk-detail')).toHaveTextContent('Read ChatScreen.tsx');
+});
+
+it('a message held behind a busy Mac tab says so', async () => {
+  await render(pill({ state: 'waitingReply', wait: { queued: true, activity: null } }));
+  expect(screen.getByTestId('talk-title')).toHaveTextContent('Queued, the Mac is busy');
+});
+
+it('while speaking it shows the words being said', async () => {
+  await render(pill({ state: 'speaking', caption: 'The build is done.' }));
+  expect(screen.getByTestId('talk-caption')).toHaveTextContent('The build is done.');
 });
 
 it('confirming shows the transcript and cancel fires', async () => {
   const onCancel = jest.fn();
   await render(pill({ state: 'confirming', transcript: 'run the tests', onCancel }));
-  expect(screen.getByTestId('conversation-transcript')).toHaveTextContent('run the tests');
+  expect(screen.getByTestId('conversation-transcript')).toHaveTextContent('“run the tests”');
   fireEvent.press(screen.getByTestId('conversation-cancel'));
   expect(onCancel).toHaveBeenCalled();
 });

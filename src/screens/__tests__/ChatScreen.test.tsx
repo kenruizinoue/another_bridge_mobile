@@ -12,12 +12,17 @@ import {
 } from '../../api/sessions';
 import type { MessagesPage, SessionCard, Turn } from '../../api/types';
 
+// Talk-mode sounds play through the native player; silent and instant here.
+jest.mock('../../lib/voice/cues', () => ({ playCue: jest.fn(async () => {}) }));
 jest.mock('../../api/sessions', () => ({
+  setQueueMode: jest.fn(),
   enqueueResume: jest.fn(),
   openOnMac: jest.fn(),
   fetchMessages: jest.fn(),
   resumeSessionStream: jest.fn(),
   resumeStatus: jest.fn(),
+  fetchModels: jest.fn(),
+  pickModel: jest.fn(),
 }));
 jest.mock('react-native-safe-area-context', () =>
   require('react-native-safe-area-context/jest/mock').default,
@@ -188,7 +193,7 @@ it('sends a typed message and shows the streaming reply until done', async () =>
 
   // optimistic user turn + working indicator
   expect(await screen.findByText('run the tests')).toBeOnTheScreen();
-  expect(streamMock).toHaveBeenCalledWith('sid', 'run the tests', expect.anything(), [], [], false);
+  expect(streamMock).toHaveBeenCalledWith('sid', 'run the tests', expect.anything(), [], [], false, false, false);
   expect(screen.getByText(/working on the Mac/)).toBeOnTheScreen();
 
   // chunks arrive → live monospace turn with cursor
@@ -277,6 +282,8 @@ it('restores the draft and the attachments when a send fails to start', async ()
     [{ media_type: 'image/jpeg', data: 'b64-of-pic.png' }],
     [],
     false,
+    false,
+    false,
   );
 
   // …and a failure hands everything back: text, thumbnail, and the error
@@ -337,9 +344,101 @@ it('the waveform button enters conversation mode and exit restores the composer'
   await waitFor(() => expect(fetchMessagesMock).toHaveBeenCalled());
 
   await fireEvent.press(screen.getByTestId('composer-conversation'));
-  expect(await screen.findByText('Listening…')).toBeOnTheScreen();
+  expect(await screen.findByText('Your turn, talk now')).toBeOnTheScreen();
   expect(screen.queryByTestId('composer-input')).toBeNull();
 
   await fireEvent.press(screen.getByTestId('conversation-exit'));
   expect(await screen.findByTestId('composer-input')).toBeOnTheScreen();
+});
+
+describe('the model (ticket 39)', () => {
+  const OPUS = { id: 'claude-opus-5-6', label: 'Opus 5.6' };
+  const SONNET = { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' };
+  const api = require('../../api/sessions');
+
+  beforeEach(() => {
+    fetchMessagesMock.mockResolvedValue(page([]));
+    api.fetchModels.mockResolvedValue({ models: [OPUS, SONNET], default: OPUS });
+    resumeStatusMock.mockResolvedValue({
+      running: false, started_at: null, queued: [], queue_count: 0, model: { current: OPUS, next: null },
+    });
+  });
+
+  it('shows the one in use and switches to another', async () => {
+    api.pickModel.mockResolvedValue({ current: OPUS, next: SONNET });
+    await render(<ChatScreen session={session} onBack={jest.fn()} />);
+    expect(await screen.findByText('Opus 5.6')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByTestId('model-chip'));
+    await fireEvent.press(await screen.findByTestId('model-claude-sonnet-5-5'));
+    expect(api.pickModel).toHaveBeenCalledWith('sid', 'claude-sonnet-5-5');
+    expect(await screen.findByText('Opus 5.6 → Sonnet 5.5')).toBeOnTheScreen();
+  });
+
+  it('says why a switch failed and keeps the old model', async () => {
+    api.pickModel.mockRejectedValue(new Error("Can't reach the bridge"));
+    await render(<ChatScreen session={session} onBack={jest.fn()} />);
+    await fireEvent.press(await screen.findByTestId('model-chip'));
+    await fireEvent.press(await screen.findByTestId('model-claude-sonnet-5-5'));
+    expect(await screen.findByTestId('model-error')).toHaveTextContent("Can't reach the bridge");
+    expect(screen.queryByText('Opus 5.6 → Sonnet 5.5')).toBeNull();
+  });
+
+  it('shows nothing on a bridge that does not send it', async () => {
+    resumeStatusMock.mockResolvedValue({ running: false, started_at: null, queued: [], queue_count: 0 });
+    await render(<ChatScreen session={session} onBack={jest.fn()} />);
+    await waitFor(() => expect(resumeStatusMock).toHaveBeenCalled());
+    expect(screen.queryByTestId('model-chip')).toBeNull();
+  });
+});
+
+// ── Phone and Synced (ticket 41) ─────────────────────────────────────
+
+describe('chat mode', () => {
+  const idle = { running: false, started_at: null, queued: [], queue_count: 0 };
+  const openTab = { open: true, busy: false, active: false, agents: 0, waiting: false };
+  const synced = { ...idle, synced: { screen: null } };
+
+  it('has no mode label on a bridge without Synced', async () => {
+    fetchMessagesMock.mockResolvedValue(page([]));
+    await render(<ChatScreen session={session} onBack={jest.fn()} />);
+    await waitFor(() => expect(resumeStatusMock).toHaveBeenCalled());
+    expect(screen.queryByTestId('mode-chip')).toBeNull();
+  });
+
+  it('starts on Synced when a tab is open, and explains both modes', async () => {
+    fetchMessagesMock.mockResolvedValue(page([]));
+    resumeStatusMock.mockResolvedValue({ ...synced, terminal: openTab });
+    await render(<ChatScreen session={session} onBack={jest.fn()} />);
+    expect(await screen.findByTestId('mode-chip')).toHaveTextContent(/Synced/);
+
+    await fireEvent.press(screen.getByTestId('mode-chip'));
+    expect(screen.getByText(/typed into this chat's iTerm tab/)).toBeOnTheScreen();
+    expect(screen.getByText(/word by word\. Claude runs apart/)).toBeOnTheScreen();
+    expect(screen.queryByTestId('mode-connectors')).toBeNull(); // Phone's switch
+
+    await fireEvent.press(screen.getByTestId('mode-phone'));
+    await waitFor(() => expect(screen.getByTestId('mode-chip')).toHaveTextContent(/Phone/));
+    await fireEvent.press(screen.getByTestId('mode-chip'));
+    expect(screen.getByTestId('mode-connectors').props.value).toBe(false);
+  });
+
+  it('shows what the Mac tab asks while a message waits', async () => {
+    fetchMessagesMock.mockResolvedValue({
+      ...page([]),
+      status: {
+        ...synced,
+        queued: ['hi'],
+        queue_count: 1,
+        held: 'question',
+        terminal: { ...openTab, waiting: true },
+        queue_items: [{ id: 'a', preview: 'hi', text: 'hi', synced: true }],
+        synced: { screen: 'red or blue?' },
+      },
+    });
+    resumeStatusMock.mockResolvedValue({ ...synced, terminal: openTab, queued: ['hi'], queue_count: 1 });
+    await render(<ChatScreen session={session} onBack={jest.fn()} />);
+    expect(await screen.findByTestId('synced-screen')).toHaveTextContent('red or blue?');
+    expect(screen.getByText(/waiting for an answer in the Mac tab/)).toBeOnTheScreen();
+  });
 });

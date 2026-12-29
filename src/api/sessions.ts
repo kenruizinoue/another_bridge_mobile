@@ -13,15 +13,36 @@ export type OutgoingFile = { name: string; data: string };
 
 // Why queued messages wait: the session is working in a terminal tab on
 // the Mac, or the bridge's cap on phone turns running at once is reached.
-export type HoldReason = 'terminal' | 'limit' | 'paused'; // paused = after Stop
+// The rest are Synced mode's (bridge ticket 40): why a message is not typed
+// into the chat's Mac tab yet.
+export type SyncedHold =
+  | 'opening' // a tab is being opened for the chat
+  | 'trust' // that tab asks "Trust this folder?"
+  | 'question' // Claude waits for an answer in the tab
+  | 'tab_busy' // Claude works in the tab
+  | 'background' // the tab needs a reload, but a job it started still runs
+  | 'draft' // unsent text in the tab
+  | 'no_tab' // no iTerm tab the bridge can reach
+  | 'unconfirmed'; // typed, but it never showed up in the chat
+export type HoldReason = 'terminal' | 'limit' | 'paused' | SyncedHold; // paused = after Stop
+
+// How messages are sent (ticket 41). `connectors` is Phone mode's.
+export type SendHow = { synced?: boolean; connectors?: boolean; now?: boolean };
 
 // A queued message with its id, for Send now, Delete and Edit.
-export type QueueItem = { id: string; preview: string; text: string };
+// `typing` = being typed into the Mac tab right now.
+export type QueueItem = { id: string; preview: string; text: string; synced?: boolean; typing?: boolean };
 
 // A message sent into the running turn: `sent` = written to it, `read` =
 // Claude picked it up at its next step.
 export type SteerState = 'sending' | 'sent' | 'read';
 export type Steer = { id: string; text: string; state: SteerState };
+
+// A Claude model as the bridge names it: "claude-opus-5-6", "Opus 5.6".
+export type ModelRef = { id: string; label: string };
+
+// The model of the session's latest reply, and a pick no reply has used yet.
+export type ModelStatus = { current: ModelRef; next: ModelRef | null };
 
 export type ResumeStatus = {
   running: boolean;
@@ -40,6 +61,10 @@ export type ResumeStatus = {
   can_inject?: boolean; // the running turn can take a message now
   steers?: { id: string; text: string; state: 'sent' | 'read' }[];
   paused?: boolean; // the queue waits after Stop
+  model?: ModelStatus; // missing on bridges before ticket 39
+  // Missing on bridges without Synced mode (ticket 40). `screen` = what the
+  // tab shows while a message waits on a question there.
+  synced?: { screen: string | null };
 };
 
 // The catch-up signal: is a resume running or are messages queued on the
@@ -47,6 +72,17 @@ export type ResumeStatus = {
 // polls this until BOTH running and queued are empty.
 export async function resumeStatus(sessionId: string): Promise<ResumeStatus> {
   return apiGet<ResumeStatus>(`/sessions/${sessionId}/resume/status`);
+}
+
+// The models the phone can pick, and the one new sessions start on.
+export async function fetchModels(): Promise<{ models: ModelRef[]; default: ModelRef }> {
+  return apiGet('/sessions/models');
+}
+
+// Run the session's next messages on another model (ticket 39). A turn
+// already running keeps its own.
+export async function pickModel(sessionId: string, model: string): Promise<ModelStatus> {
+  return apiPost(`/sessions/${sessionId}/model`, { model });
 }
 
 // Queue a message server-side. The bridge runs it (and other queued
@@ -57,12 +93,25 @@ export async function enqueueResume(
   images: OutgoingImage[] = [],
   files: OutgoingFile[] = [],
   voice = false,
+  spoken = false, // talk mode (ticket 38): ask for a spoken answer first
+  how: SendHow = {},
 ): Promise<{ ok: boolean; session_id: string; queued: number }> {
   return apiPost(`/sessions/${sessionId}/resume/queue`, {
     message,
     images,
     files,
     ...(voice && { voice: true }),
+    ...(spoken && { spoken: true }),
+    ...(how.synced && { synced: true, ...(how.now && { force: true }) }),
+    ...(how.connectors === false && { connectors: false }),
+  });
+}
+
+// The chat's mode changed: messages still waiting go the new way too.
+export async function setQueueMode(sessionId: string, how: SendHow): Promise<{ changed: number }> {
+  return apiPost(`/sessions/${sessionId}/resume/queue/mode`, {
+    synced: !!how.synced,
+    connectors: how.connectors !== false,
   });
 }
 
@@ -105,12 +154,14 @@ export function resumeSessionStream(
   images: OutgoingImage[] = [],
   files: OutgoingFile[] = [],
   voice = false,
+  spoken = false, // talk mode (ticket 38): ask for a spoken answer first
+  connectors = true,
 ): () => void {
   let errored = false;
   let gotDone = false;
   return streamSSE(
     `/sessions/${sessionId}/resume/stream`,
-    { message, images, files, ...(voice && { voice: true }) },
+    { message, images, files, ...(voice && { voice: true }), ...(spoken && { spoken: true }), ...(!connectors && { connectors: false }) },
     (ev, payload) => {
       if (ev === 'text') h.onText(payload.chunk ?? '');
       else if (ev === 'tool') h.onTool(toTool(payload));
@@ -208,11 +259,12 @@ export function newSessionStream(
   images: OutgoingImage[] = [],
   files: OutgoingFile[] = [],
   force = false,
+  model = '', // empty = the bridge's default (ticket 39)
 ): () => void {
   let settled = false;
   return streamSSE(
     '/sessions/new/stream',
-    { message, name, images, files, ...(force && { force: true }) },
+    { message, name, images, files, ...(force && { force: true }), ...(model && { model }) },
     (ev, payload) => {
       if (settled) return;
       if (ev === 'session' && payload.session_id) {

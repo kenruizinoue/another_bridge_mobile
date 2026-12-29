@@ -19,6 +19,7 @@ function scriptedDetector() {
     detector: {
       push: jest.fn(() => queue.shift() ?? null),
       reset: jest.fn(),
+      threshold: jest.fn(() => -35),
     },
   };
 }
@@ -66,6 +67,8 @@ async function setup({
   const onSend = jest.fn();
   const onError = jest.fn();
   const transcribe = jest.fn(async () => ({ text: transcribeText }));
+  const cue = jest.fn(async () => {});
+  const keepAwake = { on: jest.fn(async () => {}), off: jest.fn() };
   const hook = await renderHook(() =>
     useVoiceConversation(
       { onSend, onError },
@@ -76,10 +79,12 @@ async function setup({
         meterIntervalMs: 100,
         confirmWindowMs: 2000,
         getBargeIn: async () => bargeIn,
+        cue,
+        keepAwake,
       },
     ),
   );
-  return { hook, recorder, queue, detector, speaker, onSend, onError, transcribe };
+  return { hook, recorder, queue, detector, speaker, onSend, onError, transcribe, cue, keepAwake };
 }
 
 afterEach(() => {
@@ -279,7 +284,7 @@ it('without barge-in the mic stays closed while speaking', async () => {
   });
 });
 
-it('streamed sentences are read aloud and the end summary is skipped', async () => {
+it('the streamed spoken part is read aloud and the end summary is skipped', async () => {
   const { hook, queue, speaker, onSend } = await setup();
   await act(async () => hook.result.current.toggle());
   await flush();
@@ -293,9 +298,10 @@ it('streamed sentences are read aloud and the end summary is skipped', async () 
   });
   expect(onSend).toHaveBeenCalled(); // now in waitingReply
 
-  // The reply streams in; each completed sentence gets spoken.
+  // The reply streams in; only the SPEECH paragraph is spoken, as soon
+  // as each of its sentences completes. Screen text before it is not.
   await act(async () => {
-    hook.result.current.readStream('First sentence done.');
+    hook.result.current.readStream('Checking now.\n\nSPEECH: First sentence done.\n\nDetails for the screen');
   });
   await act(async () => {
     speaker.resolveSpeak('done');
@@ -312,8 +318,8 @@ it('streamed sentences are read aloud and the end summary is skipped', async () 
   expect(hook.result.current.state).toBe('listening');
 });
 
-it('talking during the thinking/reading phase barges in and queues the next turn', async () => {
-  const { hook, queue, speaker, recorder, transcribe } = await setup({ bargeIn: true });
+it('while Claude thinks the mic stays closed, so noise never cancels the reply (ticket 38)', async () => {
+  const { hook, queue, speaker, recorder, onSend, cue } = await setup({ bargeIn: true });
   await act(async () => hook.result.current.toggle());
   await flush();
   queue.push('end-of-speech');
@@ -325,23 +331,101 @@ it('talking during the thinking/reading phase barges in and queues the next turn
     jest.advanceTimersByTime(2000);
   });
   await flush();
-  // Monitor opened right after the send, during waitingReply.
+  expect(onSend).toHaveBeenCalled();
+  expect(cue).toHaveBeenCalledWith('sent');
   expect(hook.result.current.state).toBe('waitingReply');
-  expect(recorder.record).toHaveBeenCalledTimes(2);
+  expect(recorder.record).toHaveBeenCalledTimes(1); // no monitor while thinking
 
-  // The user talks over the thinking silence / live reading...
-  queue.push('speech-started');
+  // The reply still gets spoken when it lands.
+  await act(async () => {
+    hook.result.current.notifyReply('All done.');
+  });
+  await flush();
+  expect(speaker.speak).toHaveBeenCalledWith('All done.', { language: 'en-US' });
+  expect(hook.result.current.caption).toBe('All done.');
+});
+
+it('a chime marks your turn, but a silent retry stays quiet', async () => {
+  const { hook, queue, cue } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  expect(cue).toHaveBeenCalledWith('listen');
+  cue.mockClear();
+  queue.push('no-speech-timeout');
   await act(async () => {
     jest.advanceTimersByTime(100);
   });
-  expect(speaker.stop).toHaveBeenCalled();
+  await flush();
+  expect(cue).not.toHaveBeenCalled();
   expect(hook.result.current.state).toBe('listening');
+});
 
-  // ...and their sentence becomes the next transcript.
+it('the screen stays awake only while talk mode is on', async () => {
+  const { hook, keepAwake } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  expect(keepAwake.on).toHaveBeenCalled();
+  await act(async () => hook.result.current.toggle());
+  expect(keepAwake.off).toHaveBeenCalled();
+  expect(hook.result.current.state).toBe('idle');
+});
+
+it('a failed send plays the error cue, says why, then listens again', async () => {
+  const { hook, queue, speaker, cue } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
   queue.push('end-of-speech');
   await act(async () => {
     jest.advanceTimersByTime(100);
   });
   await flush();
-  expect(transcribe).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    jest.advanceTimersByTime(2000);
+  });
+  await act(async () => hook.result.current.fail("I can't reach the Mac."));
+  await flush();
+  expect(cue).toHaveBeenCalledWith('error');
+  expect(speaker.speak).toHaveBeenCalledWith("I can't reach the Mac.", { language: 'en-US' });
+  await act(async () => {
+    speaker.resolveSpeak('done');
+  });
+  await flush();
+  expect(hook.result.current.state).toBe('listening');
+});
+
+it('leaving talk mode mid-reply does not mute the next reply', async () => {
+  const { hook, queue, speaker } = await setup();
+  const sendOnce = async () => {
+    queue.push('end-of-speech');
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+    });
+    await flush();
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    await flush();
+  };
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  await sendOnce();
+  await act(async () => hook.result.current.toggle()); // leave while thinking
+  await act(async () => hook.result.current.toggle()); // come back
+  await flush();
+  await sendOnce();
+  await act(async () => {
+    hook.result.current.notifyReply('Here is the answer.');
+  });
+  await flush();
+  expect(speaker.speak).toHaveBeenCalledWith('Here is the answer.', { language: 'en-US' });
+});
+
+it('the mic level shows while listening', async () => {
+  const { hook } = await setup();
+  await act(async () => hook.result.current.toggle());
+  await flush();
+  await act(async () => {
+    jest.advanceTimersByTime(100);
+  });
+  expect(hook.result.current.level).toBeGreaterThan(0.8); // fake meter reads -20 dB
 });

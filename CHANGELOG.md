@@ -4,6 +4,131 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.17.1] - 2026-12-28
+
+### Fixed
+
+- "Working in the Mac terminal" clears within about 3 seconds of the reply
+  ending. In Phone mode the app checked as rarely as every 15 seconds; it
+  now checks every 2.5 while the tab works. Needs the updated bridge, which
+  no longer counts a finished tab as working for 20 more seconds, or a
+  finished helper agent for 2 more minutes.
+- One failed check in Phone mode no longer leaves that label stuck until the
+  chat is opened again. The app keeps checking and says it can't reach the
+  Mac meanwhile.
+- With the chat open in a Mac tab, work started there shows within about 5
+  seconds in both modes. Phone mode didn't notice it before.
+
+## [1.17.0] - 2026-12-28
+
+### Added
+
+- Two chat modes, named on a label next to the model in the chat header.
+  Tap it for what each one does and to switch; each chat remembers its own.
+  - **Phone** (as before): replies appear word by word, and Claude runs
+    apart from the iTerm tab on the Mac.
+  - **Synced**: the message is typed into the chat's own iTerm tab, so the
+    Mac shows the same chat. Replies appear in blocks. A chat with an open
+    tab starts on Synced.
+- In Synced, a message that can't go in yet says why: Claude is working,
+  asks something (with what the tab shows), or the tab has unsent text.
+  Nothing is typed over that text, and the mode never changes by itself.
+- `/compact` and other slash commands run in the tab itself in Synced.
+  Needs the bridge with its ticket 40; with an older one the label stays
+  hidden. Ticket 41.
+
+### Changed
+
+- Phone mode leaves connectors (Gmail, Canva and the others) out, which
+  saves tokens on every message. The switch is in the same sheet, per chat.
+
+## [1.16.0] - 2026-12-26
+
+### Added
+
+- Photos and videos in Files pinch zoom up to 6 times (a double tap zooms
+  in on a spot and back out), turn a quarter at a time with a button, and
+  open full screen. A wide video or photo opens full screen sideways by
+  itself, also with the iPhone's rotation lock on. Zoomed photos keep
+  their detail. Ticket 40.
+
+### Changed
+
+- Videos use the app's own play bar (play, 10 seconds back and forward, a
+  bar to drag, sound), because iOS's bar can't turn with the picture and
+  its gestures fight the zoom. AirPlay, speed and picture in picture were
+  part of the iOS bar and are gone from this screen; Share still opens the
+  file elsewhere.
+
+## [1.15.0] - 2026-12-24
+
+### Added
+
+- The chat header shows the model the session runs on. Tap it to pick
+  another for the next messages (queued, talk mode and voice too); until a
+  reply has used it the chip reads "Opus 5.6 → Sonnet 5.5". New sessions
+  have the same picker. The list comes from the bridge. Ticket 39.
+
+### Changed
+
+- Talk mode speaks a short answer written to be heard, not the whole
+  reply. The app marks the turn `spoken` and the bridge asks Claude to
+  open its final answer with a "SPEECH:" paragraph (one to three
+  sentences, no code, formulas, paths or tables); the phone reads only
+  that, as it streams. Without one it says the reply's first plain
+  sentences and "the rest is on screen". Ken's message is no longer sent
+  with the old "[voice mode: ...]" note, and old messages show without it.
+  Ticket 38.
+- The talk bar shows where the loop is: a You, Claude, Reply track, a
+  colored icon and title per step, the mic level while Ken talks, what he
+  said with a send countdown and Cancel, what Claude is doing and for how
+  long, and the words being spoken. The spoken part shows in the chat as
+  its own row.
+- Sounds and taps for each step: a chime when it's Ken's turn, a note
+  when the message goes out, a faint tick every 12 seconds while Claude
+  works, and a falling pair on an error.
+
+### Fixed
+
+- Talk mode often stayed silent. The mic stayed open while Claude
+  thought, so road or room noise counted as Ken talking and cancelled the
+  reply's voice; leaving talk mode mid-reply also muted the next reply.
+  Now the mic is closed while Claude works, barge-in is off by default
+  (tap the bar to interrupt), and every turn starts with a fresh reader.
+- The screen stays awake in talk mode, so an auto-lock can't suspend the
+  app mid-reply, and audio keeps going if the screen is locked by hand.
+- A failed send is said out loud ("I can't reach the Mac...") and the
+  mic opens again, instead of "Thinking" forever. A message held behind a
+  busy Mac tab says so once.
+- Speech detection measures the room first, so a noisy car or cafe no
+  longer keeps the mic open until the 3 minute cap; a retry after only
+  noise stays quiet instead of chiming again.
+
+## [1.14.2] - 2026-12-16
+
+### Fixed
+
+- Code blocks in replies keep each line whole: a line wider than the
+  screen scrolls sideways inside the box instead of wrapping, so trailing
+  comments stay lined up. Ticket 37.
+
+## [1.14.1] - 2026-12-05
+
+### Fixed
+
+- Tables in Claude's replies show as a real grid instead of raw `|` and
+  `---` lines. Columns line up, a header row stands out, and a table
+  wider than the screen scrolls sideways. Ticket 36.
+- A reply renders as markdown while it streams in, not only once it ends,
+  so no raw `**` or pipes flash by.
+- More of what Claude writes now renders: horizontal rules (`---`), block
+  quotes, nested and task lists (`- [x]`), links (`[text](url)`, web
+  links open in Safari and file links in Files), strikethrough, `__bold__`
+  and `_italic_` (snake_case names stay as they are), bold and italic
+  together, code inside bold, and `~~~` or indented code fences.
+- Long list items that wrap onto a second line stay in the item instead
+  of becoming a separate paragraph.
+
 ## [1.14.0] - 2026-11-30
 
 ### Changed

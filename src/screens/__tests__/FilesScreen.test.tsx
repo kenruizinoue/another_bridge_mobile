@@ -8,7 +8,7 @@ jest.mock('react-native-safe-area-context', () =>
 );
 jest.mock('expo-video', () => {
   const { View } = require('react-native');
-  return { useVideoPlayer: jest.fn(() => ({})), VideoView: (props: { testID?: string }) => <View testID={props.testID} /> };
+  return { useVideoPlayer: jest.fn(() => ({ addListener: () => ({ remove: () => {} }) })), VideoView: (props: { testID?: string }) => <View testID={props.testID} /> };
 });
 jest.mock('../../lib/files/fileActions', () => ({
   saveToPhotos: jest.fn(),
@@ -35,7 +35,10 @@ it('lists the shared folder, opens a reel and plays it', async () => {
   expect(await screen.findByText('gpt.mp4')).toBeOnTheScreen();
 
   await fireEvent.press(screen.getByTestId('file-row-gpt_reel/gpt.mp4'));
-  expect(await screen.findByTestId('file-video')).toBeOnTheScreen();
+  await fireEvent(await screen.findByTestId('media-stage'), 'layout', {
+    nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } },
+  });
+  expect(screen.getByTestId('file-video')).toBeOnTheScreen();
   expect(screen.getByTestId('file-save')).toBeOnTheScreen();
 });
 

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,10 +12,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { OutgoingFile, OutgoingImage } from '../api/sessions';
+import { fetchModels, type ModelRef, type OutgoingFile, type OutgoingImage } from '../api/sessions';
 import type { SessionCard } from '../api/types';
 import AttachmentStrip from '../components/AttachmentStrip';
 import GlassIconButton from '../components/GlassIconButton';
+import ModelPicker from '../components/ModelPicker';
 import useAttachments, { MAX_FILES, MAX_IMAGES } from '../hooks/useAttachments';
 import useNewSession from '../hooks/useNewSession';
 import useVoiceInput from '../hooks/useVoiceInput';
@@ -39,6 +40,20 @@ export default function NewSessionScreen({
   const [name, setName] = useState('');
   const [draft, setDraft] = useState('');
   const [pickError, setPickError] = useState<string | null>(null);
+  // The bridge's default until Ken picks (ticket 39). When it can't be
+  // read (older bridge, offline) the row is hidden and Start still works.
+  const [model, setModel] = useState<ModelRef | null>(null);
+  const [picked, setPicked] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetchModels().then(
+      (r) => alive && setModel(r.default),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
   const images = useAttachments(setPickError);
   const session = useNewSession(onCreated);
   const voice = useVoiceInput({
@@ -60,11 +75,18 @@ export default function NewSessionScreen({
     setPickError(null);
     setDraft('');
     images.clear();
-    session.start(message, name, out, outFiles, () => {
-      setDraft(message);
-      images.restore(sentImages, sentFiles);
-    });
-  }, [draft, images, name, session]);
+    session.start(
+      message,
+      name,
+      out,
+      outFiles,
+      () => {
+        setDraft(message);
+        images.restore(sentImages, sentFiles);
+      },
+      picked && model ? model.id : '',
+    );
+  }, [draft, images, name, session, picked, model]);
 
   const error = session.error ?? pickError;
   const recording = voice.status === 'recording';
@@ -161,6 +183,20 @@ export default function NewSessionScreen({
               }}
             />
           </View>
+
+          {model ? (
+            <>
+              <Text style={[styles.label, styles.labelSpaced]}>Model</Text>
+              <ModelPicker
+                current={model}
+                note="You can change it later from the chat."
+                onPick={(m) => {
+                  setModel(m);
+                  setPicked(true);
+                }}
+              />
+            </>
+          ) : null}
 
           <Text style={[styles.label, styles.labelSpaced]}>Name (optional)</Text>
           <TextInput

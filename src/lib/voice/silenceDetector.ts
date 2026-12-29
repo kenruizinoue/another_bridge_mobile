@@ -13,7 +13,15 @@ export type SilenceDetectorOptions = {
   silenceWindowMs?: number;
   /** Give up when no speech at all for this long. */
   noSpeechTimeoutMs?: number;
+  /** Listen to the room this long first (ticket 38). The quietest level
+   *  heard becomes the noise floor and speech must beat it by
+   *  NOISE_MARGIN_DB, so road noise in a car never counts as talking.
+   *  0 = fixed threshold. */
+  calibrateMs?: number;
 };
+
+/** How far above the room's noise floor a level must be to count as speech. */
+export const NOISE_MARGIN_DB = 10;
 
 export const SILENCE_DEFAULTS = {
   speechThresholdDb: -35,
@@ -25,11 +33,15 @@ export function createSilenceDetector(options: SilenceDetectorOptions = {}) {
   const speechThresholdDb = options.speechThresholdDb ?? SILENCE_DEFAULTS.speechThresholdDb;
   const silenceWindowMs = options.silenceWindowMs ?? SILENCE_DEFAULTS.silenceWindowMs;
   const noSpeechTimeoutMs = options.noSpeechTimeoutMs ?? SILENCE_DEFAULTS.noSpeechTimeoutMs;
+  const calibrateMs = options.calibrateMs ?? 0;
 
   let firstSampleAt: number | null = null;
   let speechSeen = false;
   let silenceSince: number | null = null;
   let done = false;
+  let threshold = speechThresholdDb;
+  let calibrated = calibrateMs === 0;
+  let quietest: number | null = null;
 
   return {
     /** Feed one metering sample; undefined metering counts as silence. */
@@ -37,7 +49,14 @@ export function createSilenceDetector(options: SilenceDetectorOptions = {}) {
       if (done) return null;
       if (firstSampleAt === null) firstSampleAt = nowMs;
 
-      const speaking = meteringDb !== undefined && meteringDb > speechThresholdDb;
+      if (!calibrated) {
+        if (meteringDb !== undefined) quietest = quietest === null ? meteringDb : Math.min(quietest, meteringDb);
+        if (nowMs - firstSampleAt < calibrateMs) return null;
+        calibrated = true;
+        if (quietest !== null) threshold = Math.max(speechThresholdDb, quietest + NOISE_MARGIN_DB);
+      }
+
+      const speaking = meteringDb !== undefined && meteringDb > threshold;
 
       if (speaking) {
         silenceSince = null;
@@ -73,6 +92,14 @@ export function createSilenceDetector(options: SilenceDetectorOptions = {}) {
       speechSeen = false;
       silenceSince = null;
       done = false;
+      threshold = speechThresholdDb;
+      calibrated = calibrateMs === 0;
+      quietest = null;
+    },
+
+    /** The speech threshold in use (after calibration). */
+    threshold(): number {
+      return threshold;
     },
   };
 }

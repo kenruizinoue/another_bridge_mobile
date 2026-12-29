@@ -19,7 +19,7 @@ it('end of speech stops the capture and moves to transcribing', () => {
 it('no speech keeps the loop alive with a fresh capture', () => {
   const m = createConversationMachine();
   m.start();
-  expect(m.onNoSpeech()).toEqual([{ kind: 'abortCapture' }, { kind: 'startCapture' }]);
+  expect(m.onNoSpeech()).toEqual([{ kind: 'abortCapture' }, { kind: 'startCapture', quiet: true }]);
   expect(m.state()).toBe('listening');
 });
 
@@ -49,10 +49,10 @@ it('a blank transcript never auto-sends, it re-listens', () => {
   const m = createConversationMachine();
   m.start();
   m.onEndOfSpeech();
-  expect(m.onTranscript('   ')).toEqual([{ kind: 'startCapture' }]);
+  expect(m.onTranscript('   ')).toEqual([{ kind: 'startCapture', quiet: true }]);
   expect(m.state()).toBe('listening');
   expect(m.onEndOfSpeech()).toEqual([{ kind: 'stopCapture' }]);
-  expect(m.onTranscript(null)).toEqual([{ kind: 'startCapture' }]);
+  expect(m.onTranscript(null)).toEqual([{ kind: 'startCapture', quiet: true }]);
   expect(m.state()).toBe('listening');
 });
 
@@ -162,4 +162,17 @@ it('barge-in also works while the reply is still generating', () => {
   expect(m.state()).toBe('listening');
   // The interrupted turn's late reply-ready must not hijack the new turn.
   expect(m.onReplyReady('late summary')).toEqual([]);
+});
+
+it('a failed send is said out loud, then it listens again (ticket 38)', () => {
+  const m = createConversationMachine();
+  m.start();
+  m.onEndOfSpeech();
+  m.onTranscript('hello');
+  m.onConfirmElapsed();
+  expect(m.onSendFailed("I can't reach the Mac.")).toEqual([{ kind: 'speak', text: "I can't reach the Mac." }]);
+  expect(m.state()).toBe('speaking');
+  expect(m.onSpeechEnded()).toEqual([{ kind: 'startCapture' }]);
+  expect(m.state()).toBe('listening');
+  expect(m.onSendFailed('late')).toEqual([]); // only while waiting
 });

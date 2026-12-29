@@ -1,63 +1,107 @@
-// Reads the reply ALOUD as it streams: each completed sentence in the
-// live stream text is queued into the speaker while generation continues,
-// so speech starts with the first sentence instead of after the whole
-// turn. Code fences, the SPEECH: marker line, and markdown noise are
-// never spoken; the trailing partial sentence waits until it completes.
+// Reads the spoken part of a reply ALOUD as it streams (ticket 38). Only
+// the paragraph that starts with "SPEECH:" is spoken, sentence by sentence
+// as each one completes, so the voice starts the moment Claude writes it
+// and never reads code, formulas, lists or the rest of the screen text.
+// Short status lines (announce) go through the same queue so nothing
+// talks over anything else.
 import type { SpeakResult } from '../speech/types';
+import { speechParagraphs } from './speechReply';
 
-/** Speakable COMPLETE sentences in stream text (append-only stable). */
-export function extractSpeakableSentences(text: string): string[] {
-  // Even-indexed chunks are outside ``` fences; an unclosed fence leaves
-  // its content on an odd index, so in-progress code is excluded too.
-  const chunks = text.split('```');
-  let outside = '';
-  for (let i = 0; i < chunks.length; i += 2) outside += `${chunks[i]}\n`;
-  const lines = outside.split('\n').filter((l) => !l.trim().startsWith('SPEECH:'));
-  const clean = lines
-    .join(' ')
-    .replace(/[*_#`]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const matches = clean.match(/[^.!?]+[.!?]+/g) ?? [];
-  return matches.map((s) => s.trim()).filter(Boolean);
+function clean(text: string): string {
+  return text.replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Whole sentences (ending in . ! or ? before a space) and the rest. A
+ *  full stop at the very end may still be "3." of "3.5", so it only ends a
+ *  sentence once more text follows or the paragraph is complete. */
+function splitSentences(body: string): { whole: string[]; tail: string } {
+  const whole: string[] = [];
+  let start = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    if (!'.!?'.includes(body[i])) continue;
+    let end = i;
+    while (end + 1 < body.length && '.!?'.includes(body[end + 1])) end += 1;
+    if (end + 1 < body.length && /\s/.test(body[end + 1])) {
+      const sentence = body.slice(start, end + 1).trim();
+      if (sentence) whole.push(sentence);
+      start = end + 1;
+    }
+    i = end;
+  }
+  return { whole, tail: body.slice(start).trim() };
+}
+
+/**
+ * Sentences ready to speak from the SPEECH paragraphs in the stream text
+ * so far (append-only stable). A paragraph's unfinished tail waits until
+ * the paragraph closes, or until `final` (the stream ended).
+ */
+export function extractSpeakableSentences(text: string, final = false): string[] {
+  const out: string[] = [];
+  for (const paragraph of speechParagraphs(text)) {
+    const { whole, tail } = splitSentences(clean(paragraph.text));
+    out.push(...whole);
+    if ((paragraph.complete || final) && tail) out.push(tail);
+  }
+  return out;
 }
 
 export type StreamReader = {
-  /** Feed the full stream text so far; new complete sentences queue up. */
-  update(fullText: string): void;
+  /** Feed the full stream text so far; new spoken sentences queue up.
+   *  `final` flushes a last sentence that has no full stop. */
+  update(fullText: string, final?: boolean): void;
+  /** Queue a short status line ("It's queued"). Doesn't count as the reply. */
+  announce(text: string): void;
   /** Resolves when everything queued so far has been spoken. */
   drain(): Promise<void>;
   /** Stop speaking and ignore any further updates until reset(). */
   cancel(): void;
-  /** Whether at least one sentence was actually spoken. */
+  /** Whether at least one sentence of the reply was actually spoken. */
   spoke(): boolean;
   /** Whether the user silenced this turn's reading. */
   wasCancelled(): boolean;
+  /** Whether a sentence is being spoken right now. */
+  busy(): boolean;
   /** Fresh turn. */
   reset(): void;
 };
 
 export function createStreamReader(
   speak: (sentence: string) => Promise<SpeakResult>,
+  onCaption: (sentence: string | null) => void = () => {},
 ): StreamReader {
   let queued = 0;
   let chain: Promise<void> = Promise.resolve();
   let cancelled = false;
   let spokeFlag = false;
+  let speaking = 0;
+
+  const enqueue = (sentence: string, isReply: boolean) => {
+    chain = chain.then(async () => {
+      if (cancelled) return;
+      speaking += 1;
+      onCaption(sentence);
+      try {
+        const result = await speak(sentence);
+        if (result === 'done' && isReply) spokeFlag = true;
+      } finally {
+        speaking -= 1;
+        onCaption(null);
+      }
+    });
+  };
 
   return {
-    update(fullText: string): void {
+    update(fullText: string, final = false): void {
       if (cancelled) return;
-      const sentences = extractSpeakableSentences(fullText);
-      for (let i = queued; i < sentences.length; i += 1) {
-        const sentence = sentences[i];
-        chain = chain.then(async () => {
-          if (cancelled) return;
-          const result = await speak(sentence);
-          if (result === 'done') spokeFlag = true;
-        });
-      }
+      const sentences = extractSpeakableSentences(fullText, final);
+      for (let i = queued; i < sentences.length; i += 1) enqueue(sentences[i], true);
       queued = Math.max(queued, sentences.length);
+    },
+
+    announce(text: string): void {
+      if (cancelled || !text.trim()) return;
+      enqueue(text.trim(), false);
     },
 
     drain(): Promise<void> {
@@ -74,6 +118,10 @@ export function createStreamReader(
 
     wasCancelled(): boolean {
       return cancelled;
+    },
+
+    busy(): boolean {
+      return speaking > 0;
     },
 
     reset(): void {

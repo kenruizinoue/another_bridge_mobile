@@ -73,7 +73,7 @@ export default function QueueTray({
           <Text style={styles.itemIndex}>{i + 1}</Text>
           <Pressable
             style={styles.itemTextWrap}
-            onLongPress={() => onEdit(item)}
+            onLongPress={item.typing ? undefined : () => onEdit(item)}
             delayLongPress={350}
             accessibilityHint="Long-press to edit"
             testID={`queue-edit-${item.id}`}
@@ -82,14 +82,23 @@ export default function QueueTray({
               {item.preview}
             </Text>
           </Pressable>
-          <SmallButton label="Send now" testID={`queue-send-now-${item.id}`} onPress={() => onSendNow(item.id)} primary />
-          <SmallButton
-            icon="trash-outline"
-            label="Delete"
-            testID={`queue-delete-${item.id}`}
-            onPress={() => onDelete(item.id)}
-            iconOnly
-          />
+          {item.typing ? null : (
+            <>
+              <SmallButton
+                label="Send now"
+                testID={`queue-send-now-${item.id}`}
+                onPress={() => onSendNow(item.id)}
+                primary
+              />
+              <SmallButton
+                icon="trash-outline"
+                label="Delete"
+                testID={`queue-delete-${item.id}`}
+                onPress={() => onDelete(item.id)}
+                iconOnly
+              />
+            </>
+          )}
         </View>
       ))}
 

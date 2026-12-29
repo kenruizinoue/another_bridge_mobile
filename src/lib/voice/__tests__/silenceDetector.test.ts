@@ -98,3 +98,27 @@ it('uses the documented defaults when no options are given', () => {
   expect(d.push(-60, 1200)).toBeNull();
   expect(d.push(-60, 1400)).toBe('end-of-speech');
 });
+
+it('a noisy room raises the bar, so road noise is not talking (ticket 38)', () => {
+  const d = createSilenceDetector({ calibrateMs: 450 });
+  // The first moment measures the room: a car at about -32 dB.
+  expect(d.push(-31, 0)).toBeNull();
+  expect(d.push(-32, 150)).toBeNull();
+  expect(d.push(-30, 300)).toBeNull();
+  expect(d.push(-31, 450)).toBeNull(); // calibration ends: bar is -22
+  expect(d.threshold()).toBe(-22);
+  expect(d.push(-30, 600)).toBeNull(); // still only the car
+  expect(d.push(-15, 750)).toBe('speech-started'); // Ken talks
+  expect(d.push(-31, 900)).toBeNull();
+  expect(d.push(-31, 2200)).toBe('end-of-speech'); // back to road noise
+});
+
+it('a quiet room keeps the normal bar', () => {
+  const d = createSilenceDetector({ calibrateMs: 300 });
+  d.push(-58, 0);
+  d.push(-55, 150);
+  d.push(-57, 300);
+  expect(d.threshold()).toBe(-35);
+  d.reset();
+  expect(d.threshold()).toBe(-35);
+});

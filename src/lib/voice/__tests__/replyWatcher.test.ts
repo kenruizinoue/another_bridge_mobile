@@ -22,11 +22,11 @@ it('never speaks a stale assistant turn from before the send', () => {
   expect(w.update(input(true, false, 'SPEECH: old reply'))).toBeNull();
 });
 
-it('falls back to the canned status when the marker is missing', () => {
+it('falls back to a spoken stand-in when the spoken paragraph is missing', () => {
   const w = createReplyWatcher();
   w.update(input(true, true));
   expect(w.update(input(true, false, 'Edited 3 files:\n```diff\n+x\n```', 3))).toBe(
-    'Done, I used 3 tools, details on screen.',
+    'Done. I used 3 tools, and the details are on screen.',
   );
 });
 

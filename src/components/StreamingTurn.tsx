@@ -2,20 +2,20 @@ import { createContext, memo, useContext } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { ToolRef } from '../api/types';
 import { colors, font, mono, space } from '../theme';
+import Markdown from './Markdown';
 import ToolLines from './ToolLines';
 
-// The live reply as it streams in. Rendered as plain monospace (not
-// markdown) with a blinking-ish cursor while tokens arrive; once `done`
-// fires, the screen replaces it with the canonical, markdown-rendered
-// turn. Tool steps appear as they're surfaced.
+// The live reply as it streams in, rendered as markdown from the first
+// token (1.14.1; before, raw `**` and table pipes showed until the turn
+// ended), with a cursor under it while tokens arrive. Once `done` fires,
+// the screen replaces it with the saved turn. Tool steps appear as
+// they're surfaced.
 function StreamingTurn({ text, tools }: { text: string; tools: ToolRef[] }) {
   return (
     <View style={styles.turn}>
       <Text style={styles.role}>● claude</Text>
-      <Text style={styles.body} selectable>
-        {text}
-        <Text style={styles.cursor}>▋</Text>
-      </Text>
+      <Markdown content={text} live />
+      <Text style={styles.cursor}>▋</Text>
       {tools.length ? (
         <View style={styles.tools}>
           <ToolLines tools={tools} />
@@ -43,7 +43,6 @@ export function LiveReplyHeader() {
 const styles = StyleSheet.create({
   turn: { marginBottom: space.lg + 2 },
   role: { color: colors.accent, fontSize: font.small, fontFamily: mono, marginBottom: space.xs },
-  body: { color: colors.textBody, fontSize: font.body, lineHeight: 20, fontFamily: mono },
-  cursor: { color: colors.accent },
+  cursor: { color: colors.accent, fontSize: font.body, lineHeight: 20, fontFamily: mono },
   tools: { marginTop: space.sm },
 });

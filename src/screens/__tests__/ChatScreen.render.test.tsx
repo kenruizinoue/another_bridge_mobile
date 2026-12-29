@@ -19,8 +19,10 @@ jest.mock('../../components/Markdown', () => {
   const React = require('react');
   const { Text } = require('react-native');
   const renders: Record<string, number> = {};
-  const CountingMarkdown = ({ content }: { content: string }) => {
-    renders[content] = (renders[content] ?? 0) + 1;
+  // Counts saved turns only: the live reply (1.14.1) is markdown too and
+  // is meant to redraw on every chunk.
+  const CountingMarkdown = ({ content, live }: { content: string; live?: boolean }) => {
+    if (!live) renders[content] = (renders[content] ?? 0) + 1;
     return React.createElement(Text, null, content);
   };
   return { __esModule: true, default: CountingMarkdown, renders };

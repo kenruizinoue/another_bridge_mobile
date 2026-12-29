@@ -1,19 +1,29 @@
 import { createStreamReader, extractSpeakableSentences } from '../streamReader';
 
-it('extracts only complete sentences outside code fences', () => {
-  const text = 'First sentence done. ```js\nconst x = 1. not spoken\n``` Second one done! And a trailing partial';
-  expect(extractSpeakableSentences(text)).toEqual(['First sentence done.', 'Second one done!']);
+it('speaks only the SPEECH paragraph, never the screen text or code', () => {
+  const text = 'Checking the logs now.\n\nSPEECH: Found it. The cache was stale.\n\n```js\nconst x = 1.\n```\nMore detail here.';
+  expect(extractSpeakableSentences(text)).toEqual(['Found it.', 'The cache was stale.']);
 });
 
-it('excludes an in-progress unclosed fence and the SPEECH line', () => {
-  const text = 'Intro sentence here. \nSPEECH: never read this aloud.\n```python\nstill streaming code';
-  expect(extractSpeakableSentences(text)).toEqual(['Intro sentence here.']);
+it('waits for the unfinished end of a paragraph that is still streaming', () => {
+  expect(extractSpeakableSentences('SPEECH: Found it. The cache was st')).toEqual(['Found it.']);
+  expect(extractSpeakableSentences('SPEECH: Found it. The cache was stale', true)).toEqual([
+    'Found it.',
+    'The cache was stale',
+  ]);
+});
+
+it('a decimal number is not a sentence end', () => {
+  expect(extractSpeakableSentences('SPEECH: It took 3.5 seconds. Done.\n\n')).toEqual([
+    'It took 3.5 seconds.',
+    'Done.',
+  ]);
+  // "3." at the very end may still become "3.5": it waits.
+  expect(extractSpeakableSentences('SPEECH: It took 3.')).toEqual([]);
 });
 
 it('strips markdown noise from spoken sentences', () => {
-  expect(extractSpeakableSentences('The **bold** `code` fix works.')).toEqual([
-    'The bold code fix works.',
-  ]);
+  expect(extractSpeakableSentences('SPEECH: The **bold** fix works.\n\n')).toEqual(['The bold fix works.']);
 });
 
 function fakeSpeak() {
@@ -28,9 +38,9 @@ function fakeSpeak() {
 it('queues new sentences incrementally and speaks them in order', async () => {
   const { speak, spoken } = fakeSpeak();
   const reader = createStreamReader(speak);
-  reader.update('Hello there.');
-  reader.update('Hello there. Second sen');
-  reader.update('Hello there. Second sentence done. Third');
+  reader.update('SPEECH: Hello there.');
+  reader.update('SPEECH: Hello there. Second sen');
+  reader.update('SPEECH: Hello there. Second sentence done. Third');
   await reader.drain();
   expect(spoken).toEqual(['Hello there.', 'Second sentence done.']);
   expect(reader.spoke()).toBe(true);
@@ -39,8 +49,8 @@ it('queues new sentences incrementally and speaks them in order', async () => {
 it('never re-speaks sentences already queued', async () => {
   const { speak } = fakeSpeak();
   const reader = createStreamReader(speak);
-  reader.update('One done. Two done.');
-  reader.update('One done. Two done.');
+  reader.update('SPEECH: One done. Two done.\n\n');
+  reader.update('SPEECH: One done. Two done.\n\n');
   await reader.drain();
   expect(speak).toHaveBeenCalledTimes(2);
 });
@@ -48,9 +58,9 @@ it('never re-speaks sentences already queued', async () => {
 it('cancel stops future sentences from being spoken', async () => {
   const { speak, spoken } = fakeSpeak();
   const reader = createStreamReader(speak);
-  reader.update('First one done.');
+  reader.update('SPEECH: First one done.');
   reader.cancel();
-  reader.update('First one done. Second one done.');
+  reader.update('SPEECH: First one done. Second one done.');
   await reader.drain();
   expect(spoken).toEqual([]);
 });
@@ -58,10 +68,24 @@ it('cancel stops future sentences from being spoken', async () => {
 it('reset starts a clean turn', async () => {
   const { speak, spoken } = fakeSpeak();
   const reader = createStreamReader(speak);
-  reader.update('Old turn sentence.');
+  reader.update('SPEECH: Old turn sentence.', true);
   await reader.drain();
   reader.reset();
-  reader.update('New turn sentence.');
+  reader.update('SPEECH: New turn sentence.', true);
   await reader.drain();
   expect(spoken).toEqual(['Old turn sentence.', 'New turn sentence.']);
+});
+
+it('announcements are spoken in order but do not count as the reply', async () => {
+  const { speak, spoken } = fakeSpeak();
+  const captions: (string | null)[] = [];
+  const reader = createStreamReader(speak, (c) => captions.push(c));
+  reader.announce("It's queued.");
+  await reader.drain();
+  expect(spoken).toEqual(["It's queued."]);
+  expect(reader.spoke()).toBe(false);
+  expect(captions).toEqual(["It's queued.", null]);
+  reader.update('SPEECH: Now the answer.', true);
+  await reader.drain();
+  expect(reader.spoke()).toBe(true);
 });

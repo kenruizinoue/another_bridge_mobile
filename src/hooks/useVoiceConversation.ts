@@ -1,13 +1,10 @@
 import { AudioModule, useAudioRecorder } from 'expo-audio';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { speechRouter } from '../lib/speech/router';
 import type { Speaker } from '../lib/speech/types';
 import { getVoiceLanguage } from '../lib/transcription/preference';
-import {
-  configureBargeInAudioSession,
-  configureRecordingAudioSession,
-  WAV_16K_MONO_METERED,
-} from '../lib/transcription/recording';
+import { configureTalkAudioSession, WAV_16K_MONO_METERED } from '../lib/transcription/recording';
 import { transcriptionRouter } from '../lib/transcription/router';
 import type { TranscribeOptions } from '../lib/transcription/types';
 import {
@@ -15,6 +12,7 @@ import {
   type ConversationEffect,
   type ConversationState,
 } from '../lib/voice/conversationMachine';
+import { playCue, type CuePlayer } from '../lib/voice/cues';
 import { getBargeInEnabled } from '../lib/voice/preference';
 import { createSilenceDetector } from '../lib/voice/silenceDetector';
 import { createStreamReader } from '../lib/voice/streamReader';
@@ -24,6 +22,19 @@ import { MAX_RECORDING_MS } from './useVoiceInput';
 export const CONFIRM_WINDOW_MS = 2000;
 /** Metering poll cadence while listening. */
 export const METER_INTERVAL_MS = 150;
+/** A faint tick this often while Claude works, so silence never means "lost". */
+export const WORKING_CUE_MS = 12_000;
+
+/** The room is measured this long after the mic opens (ticket 38). */
+export const CALIBRATE_MS = 450;
+
+const KEEP_AWAKE_TAG = 'talk-mode';
+
+/** Microphone level (dBFS) as 0..1 for the listening meter. */
+export function levelFromDb(db: number | undefined): number {
+  if (db === undefined) return 0;
+  return Math.max(0, Math.min(1, (db + 60) / 45));
+}
 
 export type VoiceConversationDeps = {
   transcribe?: (uri: string, options?: TranscribeOptions) => Promise<{ text: string | null }>;
@@ -31,17 +42,29 @@ export type VoiceConversationDeps = {
   createDetector?: typeof createSilenceDetector;
   confirmWindowMs?: number;
   meterIntervalMs?: number;
+  workingCueMs?: number;
   /** Whether barge-in (talk over the reply to cut it) is enabled. */
   getBargeIn?: () => Promise<boolean>;
+  /** Sounds and taps for each step (ticket 38). */
+  cue?: CuePlayer;
+  /** Keeps the screen on while talk mode runs, so iOS never suspends it. */
+  keepAwake?: { on: () => Promise<void>; off: () => void };
+};
+
+const realKeepAwake = {
+  on: () => activateKeepAwakeAsync(KEEP_AWAKE_TAG),
+  off: () => {
+    void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+  },
 };
 
 /**
- * Hands-free conversation loop: listen, auto-cut on silence, transcribe,
- * auto-send after a short cancel window, then speak the reply's spoken
- * summary and reopen the mic. All decisions live in the pure machine
- * (lib/voice/conversationMachine); this hook only performs its effects.
- * The screen supplies `onSend` (sending stays in useChatSession) and calls
- * `notifyReply` when a finished reply is ready to speak.
+ * Hands-free talk mode: listen, cut on silence, transcribe, auto-send after
+ * a short cancel window, then speak the reply's spoken part and reopen the
+ * mic. All decisions live in the pure machine (lib/voice/conversationMachine);
+ * this hook performs its effects. The screen supplies `onSend` (sending
+ * stays in useChatSession), feeds the live stream to `readStream`, and calls
+ * `notifyReply` when the reply is done, or `fail` when the send failed.
  */
 export default function useVoiceConversation(
   {
@@ -57,29 +80,41 @@ export default function useVoiceConversation(
   const speaker = deps.speaker ?? speechRouter;
   const confirmWindowMs = deps.confirmWindowMs ?? CONFIRM_WINDOW_MS;
   const meterIntervalMs = deps.meterIntervalMs ?? METER_INTERVAL_MS;
+  const workingCueMs = deps.workingCueMs ?? WORKING_CUE_MS;
   const getBargeIn = deps.getBargeIn ?? getBargeInEnabled;
+  const cue = deps.cue ?? playCue;
+  const keepAwake = deps.keepAwake ?? realKeepAwake;
 
   const recorder = useAudioRecorder(WAV_16K_MONO_METERED);
   const machineRef = useRef<ReturnType<typeof createConversationMachine> | null>(null);
   if (machineRef.current === null) machineRef.current = createConversationMachine();
   const machine = machineRef.current;
 
-  const detectorRef = useRef((deps.createDetector ?? createSilenceDetector)());
+  // Real detector listens to the room for the first moment of each
+  // capture, so a noisy car or cafe doesn't count as talking.
+  const detectorRef = useRef(
+    deps.createDetector ? deps.createDetector() : createSilenceDetector({ calibrateMs: CALIBRATE_MS }),
+  );
   const [state, setState] = useState<ConversationState>('idle');
   const [transcript, setTranscript] = useState<string | null>(null);
+  const [level, setLevel] = useState(0);
+  // What the phone is saying right now, shown under the bar.
+  const [caption, setCaption] = useState<string | null>(null);
 
-  // Reads the reply aloud WHILE it streams (sentence by sentence), so
-  // speech starts with the first sentence instead of after the turn.
+  // Reads the reply's spoken part ALOUD while it streams (sentence by
+  // sentence), so the voice starts as soon as Claude writes it.
   const readerRef = useRef(
     createStreamReader(async (sentence) => {
       const language = await getVoiceLanguage();
       return speaker.speak(sentence, { language });
-    }),
+    }, setCaption),
   );
+  const lastStream = useRef('');
 
   const meterTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const capTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const levelRef = useRef(0);
 
   const clearCaptureTimers = useCallback(() => {
     if (meterTimer.current) {
@@ -90,6 +125,8 @@ export default function useVoiceConversation(
       clearTimeout(capTimer.current);
       capTimer.current = null;
     }
+    levelRef.current = 0;
+    setLevel(0);
   }, []);
 
   const clearConfirmTimer = useCallback(() => {
@@ -111,7 +148,7 @@ export default function useVoiceConversation(
       for (const effect of effects) {
         switch (effect.kind) {
           case 'startCapture':
-            void startCaptureRef.current();
+            void startCaptureRef.current(false, effect.quiet ?? false);
             break;
           case 'stopCapture':
             void stopCaptureRef.current(true);
@@ -120,12 +157,12 @@ export default function useVoiceConversation(
             void stopCaptureRef.current(false);
             break;
           case 'send':
+            // A fresh turn: a reading silenced or cut last time must not
+            // mute this reply.
+            readerRef.current.reset();
+            lastStream.current = '';
             onSend(effect.text);
-            // Keep the mic open while the reply generates so talking
-            // over the live reading (or the thinking silence) barges in.
-            void (async () => {
-              if (await getBargeIn()) void startCaptureRef.current(true);
-            })();
+            void cue('sent');
             break;
           case 'speak':
             void speakRef.current(effect.text);
@@ -133,24 +170,25 @@ export default function useVoiceConversation(
           case 'stopSpeech':
             readerRef.current.cancel();
             speaker.stop();
+            setCaption(null);
             break;
         }
       }
       syncUi();
     },
-    [onSend, speaker, syncUi],
+    [onSend, speaker, syncUi, cue],
   );
 
   // Ref-indirection so runEffects, the capture routines, and the machine
   // can reference each other without hook-order gymnastics.
-  const startCaptureRef = useRef<(monitor?: boolean) => Promise<void>>(async () => {});
+  const startCaptureRef = useRef<(monitor?: boolean, quiet?: boolean) => Promise<void>>(async () => {});
   const stopCaptureRef = useRef<(transcribeClip: boolean) => Promise<void>>(async () => {});
   const speakRef = useRef<(text: string) => Promise<void>>(async () => {});
   const capturingRef = useRef(false);
 
-  startCaptureRef.current = async (monitor = false) => {
+  startCaptureRef.current = async (monitor = false, quiet = false) => {
     // A barge-in monitor is already recording when the machine asks to
-    // "start" listening after playback — reuse it, fresh detector window.
+    // "start" listening after playback: reuse it, fresh detector window.
     if (capturingRef.current) {
       detectorRef.current.reset();
       return;
@@ -163,8 +201,13 @@ export default function useVoiceConversation(
         return;
       }
       // Monitor captures must coexist with the playing reply.
-      if (monitor) await configureBargeInAudioSession();
-      else await configureRecordingAudioSession();
+      await configureTalkAudioSession(monitor);
+      // "Your turn": the chime plays BEFORE the mic opens, so it is never
+      // recorded as speech.
+      if (!monitor && !quiet) await cue('listen');
+      // Ken may have left talk mode while the chime played.
+      const wanted = monitor ? machine.state() === 'speaking' : machine.state() === 'listening';
+      if (!wanted || capturingRef.current) return;
       await recorder.prepareToRecordAsync();
       recorder.record();
       capturingRef.current = true;
@@ -172,14 +215,19 @@ export default function useVoiceConversation(
       clearCaptureTimers();
       meterTimer.current = setInterval(() => {
         const status = recorder.getStatus();
+        const next = levelFromDb(status.metering);
+        if (Math.abs(next - levelRef.current) > 0.06) {
+          levelRef.current = next;
+          setLevel(next);
+        }
         const event = detectorRef.current.push(status.metering, Date.now());
         const current = machine.state();
-        if (event === 'speech-started' && (current === 'speaking' || current === 'waitingReply')) {
+        if (event === 'speech-started' && current === 'speaking') {
           runEffects(machine.onBargeInSpeech());
         } else if (event === 'end-of-speech') runEffects(machine.onEndOfSpeech());
         else if (event === 'no-speech-timeout') {
           if (current === 'listening') runEffects(machine.onNoSpeech());
-          // Monitoring a long-running turn: never give up, keep watching.
+          // Monitoring the reply: never give up, keep watching.
           else detectorRef.current.reset();
         }
       }, meterIntervalMs);
@@ -219,11 +267,13 @@ export default function useVoiceConversation(
       runEffects(machine.onSpeechEnded());
       return;
     }
-    // Barge-in (default off, device validation pending): open the mic as
-    // a monitor BEFORE speaking so talking over the reply cuts it.
+    // Barge-in (off by default): open the mic as a monitor BEFORE
+    // speaking so talking over the reply cuts it.
     if (await getBargeIn()) void startCaptureRef.current(true);
     const language = await getVoiceLanguage();
+    setCaption(text);
     const result = await speaker.speak(text, { language });
+    setCaption(null);
     // 'stopped' means interrupt()/barge-in already transitioned the machine.
     if (result !== 'stopped') runEffects(machine.onSpeechEnded());
   };
@@ -240,15 +290,36 @@ export default function useVoiceConversation(
     return clearConfirmTimer;
   }, [state, confirmWindowMs, machine, runEffects, clearConfirmTimer]);
 
+  // While Claude works: a faint tick now and then, unless it is talking.
+  useEffect(() => {
+    if (state !== 'waitingReply') return;
+    const timer = setInterval(() => {
+      if (!readerRef.current.busy()) void cue('working');
+    }, workingCueMs);
+    return () => clearInterval(timer);
+  }, [state, workingCueMs, cue]);
+
+  // The screen stays on in talk mode: an auto-lock would suspend the app
+  // mid-reply and the answer would never be spoken.
+  const active = state !== 'idle';
+  useEffect(() => {
+    if (!active) return;
+    void keepAwake.on().catch(() => {});
+    return () => keepAwake.off();
+  }, [active, keepAwake]);
+
   const toggle = useCallback(() => {
     if (machine.state() === 'idle') {
       // Warm the speech engine (neural model load) while the user is
       // still talking, so the first reply starts speaking immediately.
       void speaker.prewarm?.();
+      readerRef.current.reset();
       runEffects(machine.start());
     } else {
       clearConfirmTimer();
       readerRef.current.cancel();
+      speaker.stop();
+      setCaption(null);
       runEffects(machine.stop());
     }
   }, [machine, runEffects, clearConfirmTimer, speaker]);
@@ -260,19 +331,39 @@ export default function useVoiceConversation(
     if (machine.state() === 'waitingReply') {
       readerRef.current.cancel();
       speaker.stop();
+      setCaption(null);
       return;
     }
     runEffects(machine.interrupt());
   }, [machine, runEffects, speaker]);
 
-  /** Feed the live stream text; new complete sentences are spoken. */
+  /** Feed the live stream text; new spoken sentences are read aloud. */
   const readStream = useCallback(
     (fullText: string) => {
       if (machine.state() === 'waitingReply' && fullText) {
+        lastStream.current = fullText;
         readerRef.current.update(fullText);
       }
     },
     [machine],
+  );
+
+  /** Say a short status while waiting ("It's queued"). */
+  const announce = useCallback(
+    (text: string) => {
+      if (machine.state() === 'waitingReply') readerRef.current.announce(text);
+    },
+    [machine],
+  );
+
+  /** The send failed: an error sound, say why, then listen again. */
+  const fail = useCallback(
+    (message: string) => {
+      if (machine.state() !== 'waitingReply') return;
+      void cue('error');
+      runEffects(machine.onSendFailed(message));
+    },
+    [machine, runEffects, cue],
   );
 
   /** Reject the pending transcript and retake the turn. */
@@ -283,17 +374,20 @@ export default function useVoiceConversation(
 
   /** The screen calls this when a finished reply's spoken text is ready.
    *  If the live reader already spoke the reply, the summary is skipped
-   *  (speaking it again would repeat everything); we wait for the reading
-   *  queue to finish, then advance the loop with a silent speak. */
+   *  (speaking it again would repeat it); we wait for the reading queue to
+   *  finish, then advance the loop with a silent speak. */
   const notifyReply = useCallback(
     (speechText: string) => {
       const reader = readerRef.current;
+      // A last spoken sentence without a full stop is read now.
+      if (lastStream.current) reader.update(lastStream.current, true);
       void (async () => {
         await reader.drain();
         // Skip the summary when the reply was already read aloud, or the
         // user explicitly silenced this turn's reading.
         const finalSpeech = reader.spoke() || reader.wasCancelled() ? '' : speechText;
         reader.reset();
+        lastStream.current = '';
         runEffects(machine.onReplyReady(finalSpeech));
       })();
     },
@@ -313,11 +407,15 @@ export default function useVoiceConversation(
   return {
     state,
     transcript,
-    active: state !== 'idle',
+    level,
+    caption,
+    active,
     toggle,
     interrupt,
     cancel,
     notifyReply,
     readStream,
+    announce,
+    fail,
   };
 }

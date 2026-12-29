@@ -32,6 +32,7 @@ export default function useNewSession(onCreated: (card: SessionCard) => void) {
       images: OutgoingImage[] = [],
       files: OutgoingFile[] = [],
       restore?: () => void,
+      model = '',
     ) => {
       if (cancel.current) return; // one start at a time
       setStarting(true);
@@ -61,6 +62,8 @@ export default function useNewSession(onCreated: (card: SessionCard) => void) {
         },
         images,
         files,
+        false,
+        model,
       );
       // The stream can settle before newSessionStream returns (no key set).
       if (settled) stop();

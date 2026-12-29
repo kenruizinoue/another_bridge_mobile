@@ -18,7 +18,7 @@ it('hands a card to onCreated and closes the stream once the session exists', as
   const onCreated = jest.fn();
   const { result } = await renderHook(() => useNewSession(onCreated));
   await act(async () => result.current.start('fix the bug', ' Nov/5 '));
-  expect(streamMock).toHaveBeenCalledWith('fix the bug', 'Nov/5', expect.any(Object), [], []);
+  expect(streamMock).toHaveBeenCalledWith('fix the bug', 'Nov/5', expect.any(Object), [], [], false, '');
   expect(result.current.starting).toBe(true);
   await act(async () => handlers().onSession({ session_id: 'abc', cwd: '/Users/ken', name: 'Nov/5' }));
   expect(stop).toHaveBeenCalled();

@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { WebView } from 'react-native-webview';
 import {
@@ -14,27 +15,37 @@ import {
   type FileEntry,
 } from '../api/files';
 import * as actions from '../lib/files/fileActions';
+import type { Size } from '../lib/media/rotation';
 import { colors, font, mono, space } from '../theme';
 import Markdown from './Markdown';
+import MediaViewer from './MediaViewer';
+import VideoControls from './VideoControls';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
 export type FileActions = Pick<typeof actions, 'saveToPhotos' | 'shareFile' | 'copyText' | 'downloadToCache'>;
 
 // Shows one file from a shared folder: videos play, images, text and PDFs
-// show in place, and anything else opens through the share sheet. The
+// show in place (photos and videos zoom, turn and go full screen), and anything else opens through the share sheet. The
 // action bar saves to Photos, shares, or copies text (like a post caption).
 export default function FileViewer({
   root,
   entry,
   fileActions = actions,
   loadText = fetchText,
+  onFullChange,
 }: {
   root: string;
   entry: FileEntry;
   fileActions?: FileActions;
   loadText?: typeof fetchText;
+  onFullChange?: (full: boolean) => void; // the screen hides its header
 }) {
+  const [full, setFullState] = useState(false);
+  const setFull = (next: boolean) => {
+    setFullState(next);
+    onFullChange?.(next);
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
@@ -59,9 +70,9 @@ export default function FileViewer({
     <View style={styles.wrap}>
       <View style={styles.stage}>
         {entry.kind === 'video' ? (
-          <VideoPane root={root} entry={entry} />
+          <VideoPane root={root} entry={entry} full={full} onFull={setFull} />
         ) : entry.kind === 'image' ? (
-          <ImagePane root={root} entry={entry} />
+          <ImagePane root={root} entry={entry} full={full} onFull={setFull} />
         ) : isText ? (
           <TextPane root={root} entry={entry} loadText={loadText} onText={setText} />
         ) : entry.kind === 'pdf' ? (
@@ -76,13 +87,13 @@ export default function FileViewer({
         )}
       </View>
 
-      {note ? (
+      {note && !full ? (
         <Text style={styles.note} testID="file-note">
           {note}
         </Text>
       ) : null}
 
-      <View style={styles.bar}>
+      <View style={[styles.bar, full && styles.hidden]}>
         {canSave ? (
           <ActionButton
             icon="download-outline"
@@ -116,49 +127,121 @@ export default function FileViewer({
   );
 }
 
+type MediaPaneProps = { root: string; entry: FileEntry; full: boolean; onFull: (full: boolean) => void };
+
 // The full image over its small thumbnail (bridge ticket 36): the
 // thumbnail is usually already on the phone from the folder list, so
 // something shows at once and sharpens when the full file arrives. Both
 // are kept on the phone until the file changes.
-function ImagePane({ root, entry }: { root: string; entry: FileEntry }) {
-  const [loaded, setLoaded] = useState(false);
+function ImagePane({ root, entry, full, onFull }: MediaPaneProps) {
+  const [loaded, setLoaded] = useState<Size | null>(null);
   const version = entry.modified || null;
   return (
-    <View style={styles.image}>
-      {loaded ? null : (
-        <Image
-          testID="file-image-thumb"
-          source={thumbSource(root, entry.path, version)}
-          style={StyleSheet.absoluteFill}
-          resizeMode="contain"
-        />
+    <MediaViewer
+      testID="media"
+      label={entry.name}
+      full={full}
+      onFull={onFull}
+      mediaSize={loaded}
+      render={(size) => (
+        <>
+          {loaded ? null : (
+            <Image
+              testID="file-image-thumb"
+              source={thumbSource(root, entry.path, version)}
+              style={StyleSheet.absoluteFill}
+              resizeMode="contain"
+            />
+          )}
+          <Image
+            testID="file-image"
+            source={imageSource(root, entry.path, version)}
+            style={sharp(size)}
+            resizeMode="contain"
+            accessibilityLabel={entry.name}
+            onLoad={(e) => {
+              const { width, height } = e.nativeEvent.source;
+              setLoaded({ width, height });
+            }}
+          />
+        </>
       )}
-      <Image
-        testID="file-image"
-        source={imageSource(root, entry.path, version)}
-        style={StyleSheet.absoluteFill}
-        resizeMode="contain"
-        accessibilityLabel={entry.name}
-        onLoad={() => setLoaded(true)}
-      />
-    </View>
+    />
   );
 }
 
-function VideoPane({ root, entry }: { root: string; entry: FileEntry }) {
+// iOS shrinks an image to the size it is laid out at, so a zoomed one
+// would be blurry. Lay it out bigger and scale it back down: it looks the
+// same, with the detail kept for the zoom.
+const SHARP = 3;
+function sharp({ width, height }: Size) {
+  return {
+    position: 'absolute' as const,
+    width: width * SHARP,
+    height: height * SHARP,
+    left: (width - width * SHARP) / 2,
+    top: (height - height * SHARP) / 2,
+    transform: [{ scale: 1 / SHARP }],
+  };
+}
+
+function VideoPane({ root, entry, full, onFull }: MediaPaneProps) {
   const player = useVideoPlayer(fileSource(root, entry.path), (p) => {
     p.loop = true;
+    p.timeUpdateEventInterval = 0.25;
     p.play();
   });
+  const [playing, setPlaying] = useState(!!player.playing);
+  const [size, setSize] = useState<Size | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEventListener(player, 'playingChange', (e) => setPlaying(e.isPlaying));
+  useEventListener(player, 'statusChange', (e) =>
+    setError(e.status === 'error' ? e.error?.message || 'Couldn’t play this video. Use Share.' : null),
+  );
+  useEventListener(player, 'sourceLoad', (e) => {
+    const track = e.availableVideoTracks[0]?.size;
+    if (!track) return;
+    // A video filmed upright on an iPhone is stored sideways with a note to
+    // turn it, and the track reports the stored shape. A frame has the shape
+    // that shows on screen, so ask one before calling a video wide.
+    if (track.width <= track.height) {
+      setSize(track);
+      return;
+    }
+    player
+      .generateThumbnailsAsync(0, { maxWidth: 160, maxHeight: 160 })
+      .then(([frame]) => setSize(frame ? { width: frame.width, height: frame.height } : track))
+      .catch(() => setSize(track));
+  });
+
   return (
-    <VideoView
-      testID="file-video"
-      player={player}
-      style={styles.video}
-      contentFit="contain"
-      nativeControls
-      fullscreenOptions={{ enable: true }}
-    />
+    <View style={styles.video}>
+      <MediaViewer
+        testID="media"
+        label={entry.name}
+        full={full}
+        onFull={onFull}
+        mediaSize={size}
+        autoHide={playing}
+        render={() => (
+          <VideoView
+            testID="file-video"
+            player={player}
+            style={styles.video}
+            contentFit="contain"
+            nativeControls={false}
+            allowsVideoFrameAnalysis={false}
+          />
+        )}
+        controls={(hold) => <VideoControls player={player} playing={playing} hold={hold} />}
+      />
+      {error ? (
+        <Text style={styles.note} testID="video-error">
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -327,7 +410,6 @@ const styles = StyleSheet.create({
   wrap: { flex: 1 },
   stage: { flex: 1, backgroundColor: '#000' },
   video: { flex: 1 },
-  image: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: space.sm, backgroundColor: colors.bg },
   name: { color: colors.textPrimary, fontSize: font.body, fontFamily: mono, textAlign: 'center' },
   dim: { color: colors.textDim, fontSize: font.meta, textAlign: 'center' },
@@ -353,6 +435,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.sm,
     backgroundColor: colors.surface,
   },
+  hidden: { display: 'none' },
   bar: {
     flexDirection: 'row',
     gap: space.sm,

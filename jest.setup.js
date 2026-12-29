@@ -20,7 +20,7 @@ for (const key of Object.getOwnPropertyNames(globalThis)) {
 jest.mock('expo-video', () => {
   const { View } = require('react-native');
   return {
-    useVideoPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn() })),
+    useVideoPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn(), addListener: jest.fn(() => ({ remove: jest.fn() })) })),
     VideoView: (props) => require('react').createElement(View, { testID: props.testID }),
   };
 });
@@ -39,3 +39,15 @@ jest.mock('expo-sharing', () => ({
   shareAsync: jest.fn(async () => {}),
 }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
+
+// Talk mode's screen-awake and haptics (ticket 38): native only.
+jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: jest.fn(async () => {}),
+  deactivateKeepAwake: jest.fn(async () => {}),
+}));
+jest.mock('expo-haptics', () => ({
+  impactAsync: jest.fn(async () => {}),
+  notificationAsync: jest.fn(async () => {}),
+  ImpactFeedbackStyle: { Light: 'light' },
+  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+}));
