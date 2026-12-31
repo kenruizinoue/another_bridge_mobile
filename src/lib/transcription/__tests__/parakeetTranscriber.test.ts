@@ -26,15 +26,31 @@ it('is skipped until its model is downloaded', async () => {
   expect(transcribe).not.toHaveBeenCalled();
 });
 
-it('gives nothing on an error or empty text, so another engine can try', async () => {
+it('gives null on an error, so another engine can try, and empty text when nobody spoke', async () => {
   const failing = createParakeetTranscriber(model(true), native(jest.fn(async () => Promise.reject(new Error('x')))));
   expect(await failing.transcribe('file://a.wav')).toBeNull();
   const silent = createParakeetTranscriber(model(true), native(jest.fn(async () => '  ')));
-  expect(await silent.transcribe('file://a.wav')).toBeNull();
+  expect(await silent.transcribe('file://a.wav')).toBe('');
 });
 
 it('is not available without the native module', async () => {
   const engine = createParakeetTranscriber(model(true), null);
   expect(await engine.isAvailable()).toBe(false);
   expect(await engine.transcribe('file://a.wav')).toBeNull();
+});
+
+it('writes a recording that still goes on, one job at a time', async () => {
+  const order: string[] = [];
+  const job = (name: string) => jest.fn(async () => {
+    order.push(`${name} starts`);
+    await new Promise((r) => setTimeout(r, 5));
+    order.push(`${name} ends`);
+    return ` ${name} `;
+  });
+  const both = { transcribe: job('whole'), transcribeOpen: job('early') } as never;
+  const engine = createParakeetTranscriber(model(true), both);
+  expect(await Promise.all([engine.draft?.('file://a.wav'), engine.transcribe('file://a.wav')])).toEqual(['early', 'whole']);
+  expect(order).toEqual(['early starts', 'early ends', 'whole starts', 'whole ends']);
+  // A build made before it was added.
+  expect(await createParakeetTranscriber(model(true), native(jest.fn())).draft?.('file://a.wav')).toBeNull();
 });

@@ -43,7 +43,7 @@ export function createWhisperTranscriber(model: WhisperModel): Transcriber {
         const { promise } = context.transcribe(wavUri, { language, maxThreads: 4 });
         const { result } = await promise;
         const text = (result ?? '').trim();
-        return text || null;
+        return text;
       } catch {
         return null;
       }

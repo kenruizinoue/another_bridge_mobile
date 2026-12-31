@@ -23,6 +23,7 @@ export const expoSpeaker: Speaker = {
         language: options?.language,
         ...(voice && { voice: voice.id }),
         rate: options?.rate,
+        onStart: () => options?.onStart?.(),
         // iOS names each word as it says it.
         onBoundary: (e: { charIndex: number }) => {
           if (!settled) options?.onWord?.(e.charIndex);

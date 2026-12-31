@@ -84,6 +84,9 @@ export function terminalLabel(terminal: TerminalInfo): string {
     return `compacting the conversation…${terminal.compacting ? ` ${terminal.compacting}` : ''}`;
   }
   if (terminal.waiting) return 'Claude is waiting for an answer in the Mac tab';
+  if (!terminal.active && terminal.shells) {
+    return `${terminal.shells === 1 ? '1 command' : `${terminal.shells} commands`} running in the background`;
+  }
   return terminal.agents > 0 ? `working in the Mac terminal, ${agents}` : 'working in the Mac terminal';
 }
 
@@ -182,7 +185,7 @@ export default function ChatStatusBar({
             </Pressable>
           ) : null}
         </View>
-      ) : terminal?.active || terminal?.waiting ? (
+      ) : terminal?.active || terminal?.waiting || terminal?.shells ? (
         // A terminal tab is working on this session. New messages wait in
         // the bridge's queue until it's done, and its replies show here.
         <View style={styles.bar}>

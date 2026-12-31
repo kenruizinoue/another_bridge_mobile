@@ -27,6 +27,8 @@ import { getMusicMode, setMusicMode, type MusicMode } from '../lib/voice/music';
 import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import { chooseVoice, LEVEL_NAME, refreshVoices, voiceFor, voicesFor } from '../lib/speech/appleVoices';
 import { expoSpeaker } from '../lib/speech/expoSpeaker';
+import { DEFAULT_PACE, FINISHED_CHOICES, getPace, OPEN_CHOICES, setPace, type Pace } from '../lib/voice/pace';
+import { getBehindApps, setBehindApps } from '../lib/voice/behindApps';
 import { getBargeInEnabled, setBargeInEnabled } from '../lib/voice/preference';
 import {
   PARAKEET_MODEL_SIZE_MB,
@@ -99,6 +101,8 @@ export default function SettingsSheet({
   const [speechEngine, setSpeechEngineState] = useState<SpeechEngine>('device');
   const [, setVoicesRead] = useState(0); // the list lives in appleVoices
   const [bargeIn, setBargeIn] = useState(true);
+  const [behind, setBehind] = useState(true);
+  const [pace, setPaceState] = useState<Pace>(DEFAULT_PACE);
   const [music, setMusic] = useState<MusicMode>('off');
   const [neuralVoice, setNeuralVoice] = useState<string>('lessac-high');
   const [neuralReady, setNeuralReady] = useState<Record<string, boolean>>({});
@@ -120,6 +124,8 @@ export default function SettingsSheet({
     void getSpeechEngine().then(setSpeechEngineState);
     void refreshVoices().then(() => setVoicesRead((n) => n + 1));
     void getBargeInEnabled().then(setBargeIn);
+    void getBehindApps().then(setBehind);
+    void getPace().then(setPaceState);
     void getMusicMode().then(setMusic);
     void getNeuralVoiceId().then(setNeuralVoice);
     void getOpenAiVoice().then(setOpenAiVoiceState);
@@ -470,10 +476,10 @@ export default function SettingsSheet({
 
           <View style={styles.toggleRow}>
             <View style={styles.toggleText}>
-              <Text style={styles.toggleLabel}>Interrupt by talking</Text>
+              <Text style={styles.toggleLabel}>Talk while Claude works</Text>
               <Text style={styles.toggleHint}>
-                In talk mode the mic also listens while Claude works or speaks. Say something and
-                Claude stops for it. Turn off if other voices trigger it.
+                In talk mode the mic also listens while Claude works or speaks. What you say is added
+                and Claude goes on. Say stop to stop it. Turn off if other voices trigger it.
               </Text>
             </View>
             <Switch
@@ -486,6 +492,58 @@ export default function SettingsSheet({
               }}
             />
           </View>
+
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleText}>
+              <Text style={styles.toggleLabel}>Keep talking in other apps</Text>
+              <Text style={styles.toggleHint}>
+                Talk mode goes on listening behind Waze, Maps or a locked screen. The orange dot shows
+                the mic is on. It ends after 30 minutes without a word. Counts from the next talk.
+              </Text>
+            </View>
+            <Switch
+              testID="behind-apps-toggle"
+              trackColor={{ true: colors.accent }}
+              value={behind}
+              onValueChange={(next) => {
+                setBehind(next);
+                void setBehindApps(next);
+              }}
+            />
+          </View>
+
+          {(
+            [
+              ['finished', 'send after a finished sentence', FINISHED_CHOICES],
+              ['open', 'send after a pause in the middle', OPEN_CHOICES],
+            ] as const
+          ).map(([key, title, choices]) => (
+            <View key={key}>
+              <Text style={styles.sectionLabel}>{title}</Text>
+              <View style={styles.tabs}>
+                {choices.map((ms) => {
+                  const active = pace[key] === ms;
+                  return (
+                    <Pressable
+                      key={ms}
+                      testID={`pace-${key}-${ms}`}
+                      accessibilityLabel={`${title}: ${ms / 1000} seconds`}
+                      onPress={() => {
+                        const next = { ...pace, [key]: ms };
+                        setPaceState(next);
+                        void setPace(next);
+                      }}
+                      style={[styles.tab, active && neon.picked]}
+                    >
+                      {active ? <NeonRing frame="lit" corner={10} /> : null}
+                      <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{ms / 1000}s</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ))}
+          <Text style={styles.toggleHint}>The second one also counts when you talk for more than 15 seconds, or while Claude works. Changes count from the next time you enter talk mode.</Text>
 
           <Text style={styles.sectionLabel}>music in talk mode (use headphones)</Text>
           <View style={styles.tabs}>

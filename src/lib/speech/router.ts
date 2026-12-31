@@ -1,6 +1,7 @@
 // Routes speech to the preferred engine with fallback to the on-device
 // voice, mirroring the transcription router: a remote engine that errors
 // never leaves the conversation silent.
+import { trace } from '../trace';
 import { reportVoice } from '../voice/engineStatus';
 import { expoSpeaker } from './expoSpeaker';
 import { expoFilePlayer } from './filePlayer';
@@ -29,7 +30,9 @@ export function createSpeechRouter(deps: SpeechRouterDeps): Speaker {
         active = speaker;
         // Known before it speaks: the last one has nothing to fall back to.
         if (engine !== preferred) deps.onUsed?.(engine, preferred);
+        trace('speech.start', { engine, chosen: preferred, text });
         const result = await speaker.speak(text, options);
+        trace('speech.end', { engine, result });
         if (result !== 'error') return result;
       }
       return 'error';
@@ -37,6 +40,10 @@ export function createSpeechRouter(deps: SpeechRouterDeps): Speaker {
 
     stop(): void {
       active?.stop();
+    },
+
+    prepare(text: string): void {
+      void deps.getPreference().then((engine) => deps.engines[engine].prepare?.(text), () => {});
     },
 
     async prewarm(): Promise<void> {

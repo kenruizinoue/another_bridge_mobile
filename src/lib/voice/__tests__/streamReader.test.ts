@@ -105,3 +105,29 @@ it('hush drops what is queued, and later sentences are read', async () => {
   await new Promise((r) => setTimeout(r, 0));
   expect(said).toEqual(['One.', 'Three.']);
 });
+
+it('an announcement that is old news by its turn is left out', async () => {
+  // December 30, 2026: the same question was said 15 times, also after it was
+  // answered, because each one had queued up.
+  const said: string[] = [];
+  let open = true;
+  const reader = createStreamReader(async (s) => {
+    said.push(s);
+    open = false; // answered while the first one is said
+    return 'done';
+  });
+  for (let i = 0; i < 5; i += 1) reader.announce(`Claude asks ${i}`, () => open);
+  await reader.drain();
+  expect(said).toEqual(['Claude asks 0']);
+});
+
+it('what comes next is prepared while the one before is said, the first is not', async () => {
+  const prepared: string[] = [];
+  const reader = createStreamReader(async () => 'done', () => {}, (s) => prepared.push(s));
+  reader.announce('One.');
+  reader.announce('Two.');
+  await reader.drain();
+  reader.announce('Three.');
+  await reader.drain();
+  expect(prepared).toEqual(['Two.']);
+});

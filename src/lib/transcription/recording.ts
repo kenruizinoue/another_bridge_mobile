@@ -6,6 +6,7 @@ import {
   type RecordingOptions,
 } from 'expo-audio';
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
+import { micHeld } from '../voice/behindApps';
 import { getMusicMode, talkSession } from '../voice/music';
 
 /**
@@ -65,6 +66,7 @@ export function configureTalkAudioSession(): Promise<void> {
 let settingUp: Promise<void> = Promise.resolve();
 
 async function setUpTalk(): Promise<void> {
+  if (micHeld()) return; // already set up, and iOS refuses changes there
   const music = await getMusicMode();
   const session = talkSession(music);
   if (music !== 'off') {

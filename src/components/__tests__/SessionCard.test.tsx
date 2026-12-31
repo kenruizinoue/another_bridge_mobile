@@ -53,3 +53,8 @@ it('no terminal line when the tab is quiet or the bridge is older', async () => 
   await render(<SessionCard card={card()} />);
   expect(screen.queryByTestId('session-terminal-s1')).toBeNull();
 });
+
+it('a command left running keeps the card lit (1.40.1)', async () => {
+  await render(<SessionCard card={card({ terminal: { open: true, busy: false, active: false, agents: 0, shells: 1 } })} />);
+  expect(screen.getByText('1 command running in the background')).toBeTruthy();
+});

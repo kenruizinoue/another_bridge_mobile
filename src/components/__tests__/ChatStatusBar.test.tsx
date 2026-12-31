@@ -1,7 +1,7 @@
 // The status strip picks one of several labels from combined state; these
 // pin the priority order so a refactor can't silently swap messages.
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import ChatStatusBar from '../ChatStatusBar';
+import ChatStatusBar, { terminalLabel } from '../ChatStatusBar';
 
 const base = { queued: [], sending: false, syncing: false, streaming: false, sendError: null };
 
@@ -117,4 +117,13 @@ it('says that the Mac tab is compacting, and for how long, also after a send', a
   expect(screen.getByText('compacting the conversation…')).toBeOnTheScreen();
   await rerender(<ChatStatusBar {...base} terminal={{ ...terminal, compacting: null }} />);
   expect(screen.getByText('working in the Mac terminal')).toBeOnTheScreen();
+});
+
+it('a command left running in the tab shows, a turn comes first (1.40.1)', async () => {
+  const idle = { open: true, busy: false, active: false, agents: 0 };
+  expect(terminalLabel({ ...idle, shells: 1 })).toBe('1 command running in the background');
+  expect(terminalLabel({ ...idle, shells: 2 })).toBe('2 commands running in the background');
+  expect(terminalLabel({ ...idle, active: true, shells: 1 })).toBe('working in the Mac terminal');
+  await render(<ChatStatusBar {...base} terminal={{ ...idle, shells: 1 }} />);
+  expect(screen.getByText('1 command running in the background')).toBeTruthy();
 });

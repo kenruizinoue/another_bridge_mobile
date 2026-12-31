@@ -36,7 +36,9 @@ import { createReplyWatcher } from '../lib/voice/replyWatcher';
 import { speechForReply, spokenSendError } from '../lib/voice/speechReply';
 import { refreshEngines, useEngineStatus } from '../lib/voice/engineStatus';
 import type { SendHow } from '../lib/voice/conversationMachine';
+import useStillWorking from '../hooks/useStillWorking';
 import { createTabTalk } from '../lib/voice/tabTalk';
+import { trace, traceSession } from '../lib/trace';
 import { replyInTab, spokenHold, spokenQuestion, type SaidInTab } from '../lib/voice/talkInTab';
 import { NeonSpinner } from '../components/Neon';
 import { colors, font, mono, neon, space } from '../theme';
@@ -47,6 +49,8 @@ import { colors, font, mono, neon, space } from '../theme';
 const keyOfTurn = (t: Turn) => String(t.index);
 // Anchor the first visible row so a growing stream below never drags the
 // reader; within 80px of the bottom it auto-follows.
+/** The same question is said again only after this long, or once answered. */
+const ASK_AGAIN_MS = 30_000;
 const KEEP_POSITION = { minIndexForVisible: 0, autoscrollToTopThreshold: 80 };
 
 // Terminal-style conversation view: full width, no bubbles, monospace,
@@ -116,6 +120,10 @@ export default function ChatScreen({
     }),
   );
   useEffect(() => () => tabTalk.stop(), [tabTalk]);
+  useEffect(() => {
+    traceSession(session.session_id);
+    return () => traceSession(null);
+  }, [session.session_id]);
   // Stopping Claude from talk mode (1.24.0). The next message waits for it,
   // or it would go into the work that is ending. Until then the old reply on
   // screen isn't an answer to it.
@@ -140,7 +148,11 @@ export default function ChatScreen({
   }, [session.session_id, tabTalk]);
   const voiceSend = useCallback(
     async (text: string, how: SendHow) => {
-      if (how === 'instead') stopWork();
+      // The answer was already there when he began to talk: nothing to stop,
+      // and he hears it first (1.36.0).
+      const unheard = how === 'instead' && tabTalk.unheard();
+      if (unheard) trace('talk.unheard-kept');
+      if (how === 'instead' && !unheard) stopWork();
       if (stopping.current) {
         const mine = stops.current;
         holding.current = true;
@@ -205,6 +217,14 @@ export default function ChatScreen({
   }, [draft, images, chat, session.session_id, mode]);
 
   const synced = chat.chatMode === 'synced';
+  // What the status bar and talk mode go by, each time it changes.
+  const tab = chat.terminal;
+  const seen = JSON.stringify({
+    mode: chat.chatMode, sending: chat.sending, live: chat.live, queued: chat.queued.length, held: chat.held,
+    working: !!tab?.active, busy: !!tab?.busy, agents: tab?.agents ?? 0, compacting: tab?.compacting ?? undefined,
+    question: chat.question?.id, error: chat.sendError ?? undefined,
+  });
+  useEffect(() => trace('chat', JSON.parse(seen)), [seen]);
   const typing = !!chat.queueItems[0]?.typing;
   const busy = chat.sending || chat.syncing || chat.queued.length > 0;
   // A phone turn is running, so it can take a message now or be stopped.
@@ -283,8 +303,24 @@ export default function ChatScreen({
     tabTalk.failed();
     conversation.announce(spokenSendError(chat.sendError));
   }, [waitingReply, chat.sendError, conversation, tabTalk]);
+  // Every tap on a question is in the timeline, with what came of it.
+  const { answer, question: shown } = chat;
+  const lastAsk = useRef({ line: '', at: 0 });
+  const answerTab = useCallback(
+    async (choice: number, text?: string, instead?: string) => {
+      const tapped = { id: shown?.id, choice, label: shown?.options[choice]?.label, typed: !!(text || instead) };
+      trace('tap.answer', tapped);
+      const failed = await answer(choice, text, instead);
+      trace('tap.answered', { ...tapped, failed });
+      if (!failed) lastAsk.current = { line: '', at: 0 }; // the next one is new
+      return failed;
+    },
+    [answer, shown],
+  );
   const heldNow = waitingReply && !!chat.held;
   const told = useRef(new Set<string>());
+  const askedNow = useRef<string | null>(null);
+  askedNow.current = chat.question?.id ?? null;
   useEffect(() => {
     if (!waitingReply) {
       told.current.clear();
@@ -296,8 +332,23 @@ export default function ChatScreen({
     const key = asked ? asked.id : compacting ? 'compacting' : chat.held;
     if (!key || told.current.has(key)) return;
     told.current.add(key);
-    conversation.announce(asked ? spokenQuestion(asked) : spokenHold(key));
+    if (!asked) {
+      conversation.announce(spokenHold(key));
+      return;
+    }
+    // Never the same words over and over, whatever changes on the Mac's
+    // screen, and never about a question that is gone (1.36.1).
+    const line = spokenQuestion(asked);
+    if (line === lastAsk.current.line && Date.now() - lastAsk.current.at < ASK_AGAIN_MS) return;
+    lastAsk.current = { line, at: Date.now() };
+    conversation.announce(line, () => askedNow.current !== null);
   }, [waitingReply, chat.held, chat.question, chat.terminal, conversation]);
+  useStillWorking({
+    waiting: waitingReply,
+    caption: conversation.caption,
+    quiet: !!chat.held || !!chat.question || typeof chat.terminal?.compacting === 'string',
+    announce: conversation.announce,
+  });
   const lastTool = chat.streamTools[chat.streamTools.length - 1];
   const compactingLine = typeof chat.terminal?.compacting === 'string' ? terminalLabel(chat.terminal) : null;
   const talkWait = useMemo(
@@ -315,6 +366,7 @@ export default function ChatScreen({
     if (saidInTab.current) {
       if (conversation.state !== 'waitingReply') return;
       for (let e = tabTalk.next(); e; e = tabTalk.next()) {
+        trace('talk.answer', { text: e.text, last: e.last, reply: e.reply.slice(0, 80) });
         const words = e.text || (e.reply ? speechForReply(e.reply, 0) : '');
         if (e.last) {
           saidInTab.current = null;
@@ -508,7 +560,7 @@ export default function ChatScreen({
           typing={typing}
           tabScreen={chat.tabScreen}
           question={chat.question}
-          onAnswer={chat.answer}
+          onAnswer={answerTab}
           auto={!!chat.auto?.on}
         />
         <QueueTray

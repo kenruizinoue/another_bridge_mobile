@@ -17,8 +17,9 @@ export default function SessionCard({
   onLongPress?: (card: Card) => void;
 }) {
   const { on, touch } = useTouchGlow();
-  // Working in a Mac tab: the light keeps circling the card.
-  const working = !!card.terminal?.active;
+  // Working in a Mac tab, or a command it left running (an install): the
+  // light keeps circling the card.
+  const working = !!card.terminal?.active || !!card.terminal?.shells;
   const lit = working || on;
   return (
     <Pressable

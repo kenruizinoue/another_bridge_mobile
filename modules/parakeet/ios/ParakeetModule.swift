@@ -28,8 +28,18 @@ public class ParakeetModule: Module {
       try await AsrModels.download(version: .v3)
     }
 
+    // Loading takes seconds the first time; talk mode does it while Ken talks.
+    AsyncFunction("warm") { () async throws -> Void in
+      try await self.engine.warm()
+    }
+
     AsyncFunction("transcribe") { (uri: String) async throws -> String in
       try await self.engine.transcribe(uri)
+    }
+
+    // The same for a recording that still goes on: its words so far.
+    AsyncFunction("transcribeOpen") { (uri: String) async throws -> String in
+      try await self.engine.transcribeOpen(uri)
     }
 
     AsyncFunction("remove") { () async throws -> Void in
@@ -47,6 +57,8 @@ actor ParakeetEngine {
   /// Preprocessor, Encoder, Decoder, JointDecision and the vocabulary.
   private static let expectedBytes: Double = 483_000_000
   private var manager: AsrManager?
+  private var loading: Task<AsrManager, Error>?
+  private var turn = OpenTurn(uri: "")
 
   static func isDownloaded() -> Bool {
     AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3)
@@ -72,23 +84,52 @@ actor ParakeetEngine {
     return min(bytes / expectedBytes, 0.99)
   }
 
+  private static func url(_ uri: String) -> URL {
+    uri.hasPrefix("file://") ? (URL(string: uri) ?? URL(fileURLWithPath: uri)) : URL(fileURLWithPath: uri)
+  }
+
+  func transcribeOpen(_ uri: String) async throws -> String {
+    guard let samples = OpenWav.samples(try Data(contentsOf: Self.url(uri))) else { return "" }
+    let asr = try await loaded()
+    if turn.uri != uri || turn.from > samples.count { turn = OpenTurn(uri: uri) }
+    let mine = turn
+    guard let part = mine.open(samples) else { return mine.text }
+    let words = try await asr.transcribe(part, source: .system).text
+    // Another look may have moved on meanwhile.
+    if turn == mine { turn = mine.next(samples, words) }
+    return mine.joined(words)
+  }
+
   func transcribe(_ uri: String) async throws -> String {
-    let url = uri.hasPrefix("file://") ? (URL(string: uri) ?? URL(fileURLWithPath: uri)) : URL(fileURLWithPath: uri)
+    let url = Self.url(uri)
     let asr = try await loaded()
     let result = try await asr.transcribe(url, source: .system)
     return result.text
   }
 
+  func warm() async throws {
+    _ = try await loaded()
+  }
+
   func unload() {
+    loading?.cancel()
+    loading = nil
     manager?.cleanup()
     manager = nil
   }
 
   private func loaded() async throws -> AsrManager {
     if let manager { return manager }
-    let models = try await AsrModels.load(from: AsrModels.defaultCacheDirectory(for: .v3), version: .v3)
-    let asr = AsrManager(config: .default)
-    try await asr.initialize(models: models)
+    // A turn can end while the model still loads: wait for that same load.
+    let task = loading ?? Task {
+      let models = try await AsrModels.load(from: AsrModels.defaultCacheDirectory(for: .v3), version: .v3)
+      let asr = AsrManager(config: .default)
+      try await asr.initialize(models: models)
+      return asr
+    }
+    loading = task
+    defer { loading = nil }
+    let asr = try await task.value
     manager = asr
     return asr
   }

@@ -16,9 +16,15 @@ export type TranscribeOptions = {
 };
 
 export interface Transcriber {
+  /** Get ready ahead of the first transcription. */
+  warm?(): Promise<void>;
   readonly engine: TranscriptionEngine;
   /** Whether this engine can run on the current device/config. */
   isAvailable(): Promise<boolean>;
-  /** Transcribe an audio file. Resolves null on any failure. */
+  /** The words so far in a recording that still goes on, null on any failure. */
+  draft?(fileUri: string): Promise<string | null>;
+  /** Resolves '' when it listened and nobody said anything, which is final:
+   *  another engine would only make something up.
+   *  Transcribe an audio file. Resolves null on any failure. */
   transcribe(fileUri: string, options?: TranscribeOptions): Promise<string | null>;
 }

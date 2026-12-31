@@ -4,6 +4,230 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.40.2] - 2026-12-31
+
+### Fixed
+
+- Ken's words were dropped when the voice ended by itself just as he cut in
+  (ticket 91). The mic that heard them goes on now.
+
+### Changed
+
+- With echo cancelling on, two words cut in after 0.2 s, instead of three
+  after 0.4 s.
+- The timeline shows how loud the mic was in each second the phone talked
+  (`talk.over-levels`).
+
+## [1.40.1] - 2026-12-31
+
+### Fixed
+
+- A session with a command still running in the background (an install, a
+  server) looked idle (ticket 90). Its card now keeps the light, and the chat
+  says how many commands run. Messages still go in at once. Needs the bridge of
+  the same day.
+- Echo cancelling gave up 0.6 s into the talk (ticket 88): turning it on stops
+  the mic once, and a new mic was made each time. The same one starts again now.
+
+## [1.40.0] - 2026-12-31
+
+### Changed
+
+- Talk mode has one mic, open for the whole talk, in front and behind other
+  apps (ticket 88). Before, the app opened a new one for every turn in front.
+- With the sound on the iPhone's speaker or CarPlay, that mic takes the phone's
+  own voice out, so Ken's words come through while it talks.
+
+### Fixed
+
+- He couldn't cut in behind Waze: the phone's voice covered his, and none of
+  his words were written.
+- A first wrong guess at the phone's own sentence was taken for his (ticket 89).
+  While the phone talks, his words now have to stay for 0.4 s; "stop" still
+  works at once.
+
+## [1.39.1] - 2026-12-31
+
+### Fixed
+
+- Behind Waze only the first turn was heard (ticket 85): iOS refused the mic of
+  every next one. One mic now stays open there and serves all of them, also to
+  talk while Claude works.
+- "I'm on it" still came back as "I'm almost" and was sent, over and over
+  (ticket 84): Apple gives the same words again seconds later, and by then they
+  counted as his.
+- After an app switch while Claude worked, he couldn't cut in by voice until
+  the next turn (ticket 87).
+- After a long turn, the next one could begin with the words of the one before
+  (since 1.38.0, ticket 86). Each turn's recording now has another name.
+
+## [1.39.0] - 2026-12-31
+
+### Added
+
+- Talk mode goes on behind Waze, Maps or a locked screen (ticket 83). iOS opens
+  no mic from the background, so a small native module holds one from the moment
+  the app is left. Settings has a switch, and it ends after 30 minutes without
+  a word.
+
+### Fixed
+
+- The phone sent its own voice as his message twice (ticket 84): a half written
+  "stops" counted as his "stop", and "I'm on it" came back as "I'm almost".
+
+## [1.38.0] - 2026-12-30
+
+### Added
+
+- Sixteen short first sentences ("Got it.", "Let me check.") have a ready sound
+  (ticket 80), so the voice starts at once when Claude uses one.
+
+### Changed
+
+- In a long turn Parakeet keeps what it wrote up to a pause and only writes the
+  rest (ticket 81). It used to write the whole recording again at every pause.
+- The voice waits less for its second piece after a full sentence, and no
+  longer looks at its files before every sentence.
+
+### Fixed
+
+- The first words came up to 7 s late when a long text was prepared before
+  them (since 1.37.0, ticket 80).
+- Words of his that the phone was about to say were taken for its own voice
+  (ticket 82). Only what was really played counts now.
+
+## [1.37.1] - 2026-12-30
+
+### Fixed
+
+- A long explanation was sent at the first full stop (ticket 79). After 15 s of
+  talking, and while Claude works, the longer wait from Settings counts. A turn
+  can last 10 minutes, not 3.
+
+### Added
+
+- The timeline says why each turn ended (`talk.end`).
+
+## [1.37.0] - 2026-12-30
+
+### Added
+
+- Settings say how long to wait before sending (ticket 76): after a finished
+  sentence, 1 s by default, and after a pause in the middle, 2.5 s.
+
+### Changed
+
+- Talking while Claude works adds to it and Claude goes on (ticket 77). It used
+  to stop Claude. Only "stop", alone or as the first word, does that now.
+- The voice starts sooner (ticket 78): in Synced on the first sentence while
+  the rest is written (bridge ticket 55), and what comes next is made while
+  the one before plays.
+- The model that writes the words loads when the app opens.
+
+## [1.36.1] - 2026-12-30
+
+### Changed
+
+- Ryan starts sooner (ticket 73): long pieces near the start of a reply are cut
+  at a comma, so the first one isn't held back by a slow second one.
+
+- Words are sent sooner (ticket 75): 1.2 s after a finished sentence instead of
+  1.5 s, and 1.8 s instead of 2.5 s when Ken talks while Claude works.
+- Taps are in the timeline: every round button, talk mode's buttons, and each
+  answer to a question with what came of it (ticket 74).
+
+### Fixed
+
+- A question from the Mac is said once, not again and again, and never after it
+  is gone (ticket 74, bridge ticket 54).
+- While Parakeet loads, it isn't asked for early texts. Nine piled up and were
+  written after the message had gone out.
+
+## [1.36.0] - 2026-12-30
+
+### Added
+
+- Talk mode is never silent for long (ticket 71): after 9 s without a word the
+  phone says it is being worked on, and then every 45 s how long it has been.
+
+### Changed
+
+- A finished sentence is sent after 1.5 s of silence instead of 2.5 s (ticket
+  72). Parakeet, which writes in the pause, tells by the full stop; an open
+  sentence still gets 2.5 s.
+- The talk bar gives the words its whole width, in bigger letters, with about
+  twice as many at once. The steps are a thin line, and icon, title, mic level
+  and close share one row.
+
+### Fixed
+
+- In Synced, an answer that arrived while Ken was already talking was thrown
+  away. It is said first now, and Claude isn't stopped for nothing.
+
+## [1.35.1] - 2026-12-30
+
+### Fixed
+
+- The first message after an install waited 16 s for Parakeet, which was still
+  loading (ticket 70). While an engine isn't ready the live words go out.
+
+### Changed
+
+- The neural voice is made on two cores instead of one, to start sooner.
+
+## [1.35.0] - 2026-12-30
+
+### Added
+
+- The app writes down what it does and when, and sends it to the bridge
+  (ticket 69, bridge ticket 52): requests, the chat's state, and in talk mode
+  the words heard, each engine and its time, the echo check and the voice.
+  With the bridge's own steps it makes one timeline on the Mac. When the Mac is
+  away the last events are kept and sent later.
+
+## [1.34.2] - 2026-12-30
+
+### Fixed
+
+- Talk mode could send a message when Ken said nothing (ticket 68). A noise
+  ended the turn, the chosen engine rightly wrote nothing, and the next engine
+  was asked and made something up ("[typing sounds]"). Nothing heard is now
+  final, and described sounds or a hum are not sent.
+
+## [1.34.1] - 2026-12-30
+
+### Changed
+
+- No more waiting at "Writing down what you said" with Parakeet (ticket 67).
+  It writes the words while Ken pauses, and again if he goes on, so they are
+  ready as his turn ends. Before, it began only after Apple's recognizer had
+  closed.
+
+## [1.34.0] - 2026-12-30
+
+### Changed
+
+- Talk mode answers sooner (ticket 66). With Whisper or Parakeet chosen, the
+  words go out as soon as they are written, without the 2 s countdown, as with
+  Apple. Parakeet loads when talk mode starts, not after the first message. The
+  neural voice starts with a shorter first piece.
+
+### Fixed
+
+- The phone could take its own voice for Ken when the mic misheard it, and sent
+  its own warning as his message. Words that sound like what it just said no
+  longer count.
+
+## [1.33.0] - 2026-12-29
+
+### Fixed
+
+- The home list kept showing chats as working on the Mac after they had
+  finished, until one was opened. It now hears from the bridge when a tab
+  starts or stops (bridge ticket 50): one request stays open while the list is
+  on screen, none in the background. Coming back to the app reads the list
+  again. Ticket 65.
+
 ## [1.32.0] - 2026-12-29
 
 ### Changed

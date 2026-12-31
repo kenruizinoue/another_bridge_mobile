@@ -4,7 +4,7 @@
 // timers, or native modules. The hook (useVoiceConversation) owns those
 // side effects and the timers that feed events in.
 
-import { isJustStop } from './overVoice';
+import { isJustStop, startsWithStop } from './overVoice';
 
 /** What a message does to the work Claude is on: extra = added to it,
  *  instead = Claude stops first. */
@@ -32,9 +32,9 @@ export type ConversationEffect =
 export function createConversationMachine() {
   let state: ConversationState = 'idle';
   let pendingTranscript: string | null = null;
-  // Ken talks while Claude works: to add something (1.23.0), or to say
-  // something instead (1.24.0).
-  let adding: false | 'extra' | 'instead' = false;
+  // Ken talks while Claude works. It is added, and Claude goes on; only a
+  // message that says stop stops it (1.37.0).
+  let adding: false | 'extra' = false;
 
   return {
     adding: () => adding,
@@ -136,7 +136,7 @@ export function createConversationMachine() {
         return [{ kind: 'stopWork' }, { kind: 'startCapture' }];
       }
       state = 'waitingReply';
-      return [{ kind: 'send', text, ...(how && { how }) }];
+      return [{ kind: 'send', text, ...(how && { how: startsWithStop(text) ? 'instead' : 'extra' }) }];
     },
 
     /** User rejected the transcript: retake the turn. */
@@ -178,13 +178,13 @@ export function createConversationMachine() {
     },
 
     /** Ken talked over the voice, or while Claude works. The capture that
-     *  heard him goes on, so his first words are kept. Claude is stopped
-     *  only when his message is sent: a stray voice can still be dropped. */
+     *  heard him goes on, so his first words are kept. Claude keeps working,
+     *  and a stray voice can still be dropped. */
     onBargeInSpeech(): ConversationEffect[] {
       if (state !== 'speaking' && state !== 'waitingReply') return [];
       const working = state === 'waitingReply';
       state = 'listening';
-      if (working) adding = 'instead';
+      if (working) adding = 'extra';
       return [{ kind: 'stopSpeech', ...(working && { keep: true }) }];
     },
   };

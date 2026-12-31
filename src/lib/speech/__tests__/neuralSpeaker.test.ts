@@ -1,4 +1,5 @@
 import { canStart, createNeuralSpeaker, segmentize } from '../neuralSpeaker';
+import { openerOf, OPENERS } from '../openers';
 import type { PlayHandle } from '../remoteSpeaker';
 
 function fakeTts() {
@@ -116,7 +117,8 @@ it('cuts where a person would breathe, and never leaves a scrap alone', () => {
   );
   expect(long).toEqual([
     'You download one in the settings of your iPhone,',
-    'and it only takes up some storage there, so there is nothing to pay.',
+    'and it only takes up some storage there,',
+    'so there is nothing to pay.',
   ]);
 });
 
@@ -163,4 +165,154 @@ it('prewarm is a no-op when the voice is not downloaded', async () => {
   const s = speaker({ tts, isReady: async () => false });
   await s.prewarm?.();
   expect(tts.initialize).not.toHaveBeenCalled();
+});
+
+it('a long first piece is cut at a comma, so the voice starts sooner', () => {
+  expect(segmentize('Yes, I found the slow part, and the fix is on its way. It is small, really, so wait a bit.')).toEqual([
+    'Yes, I found the slow part,',
+    'and the fix is on its way.',
+    'It is small, really, so wait a bit.',
+  ]);
+  // December 30, 2026: the second piece was 94 letters and took 2.9 s.
+  expect(
+    segmentize("Glad you like it now. That message went out with Apple's words, because Parakeet was still loading after the update, so it waited."),
+  ).toEqual([
+    'Glad you like it now.',
+    "That message went out with Apple's words,",
+    'because Parakeet was still loading after the update,',
+    'so it waited.',
+  ]);
+  expect(segmentize('It works fine now, thanks.')).toEqual(['It works fine now, thanks.']);
+});
+
+describe('made ahead (1.37.0)', () => {
+  const setup = async () => {
+    const tts = fakeTts();
+    const ends: ((r: 'done' | 'stopped' | 'error') => void)[] = [];
+    const play = jest.fn((_uri: string, onFinish: (r: 'done' | 'stopped' | 'error') => void) => {
+      ends.push(onFinish);
+      return { stop: () => onFinish('stopped') };
+    });
+    const s = createNeuralSpeaker({
+      tts,
+      openers: { load: async () => new Map(OPENERS.map((o) => [o, o])), keep: async (_v, _o, f) => f },
+      play: play as never,
+      isReady: async () => true,
+      paths: () => ({ modelPath: 'm', tokensPath: 't', dataDirPath: 'd' }),
+      getVoiceId: async () => 'ryan',
+      ensureCacheDir: async () => 'file:///cache/',
+    });
+    await s.prewarm?.();
+    const made = () => tts.generateAndSave.mock.calls.map(([text]) => text);
+    return { s, ends, play, made };
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+
+  it('the next text is made while this one plays, and only once', async () => {
+    const { s, ends, play, made } = await setup();
+    const first = s.speak('The first one plays.');
+    await settle();
+    s.prepare?.('The second one comes next.');
+    s.prepare?.('The second one comes next.');
+    await settle();
+    expect(made()).toEqual(['The first one plays.', 'The second one comes next.']);
+    ends[0]('done');
+    await first;
+    const second = s.speak('The second one comes next.');
+    await settle();
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(made()).toHaveLength(2);
+    ends[1]('done');
+    expect(await second).toBe('done');
+  });
+
+  it('stop throws it away, and the same text can be said later', async () => {
+    const { s, ends, made } = await setup();
+    const first = s.speak('The first one plays.');
+    await settle();
+    s.prepare?.('The second one comes next.');
+    await settle();
+    s.stop();
+    expect(await first).toBe('stopped');
+    const again = s.speak('The second one comes next.');
+    await settle();
+    expect(made().filter((t) => t.startsWith('The second'))).toHaveLength(2);
+    ends[ends.length - 1]('done');
+    expect(await again).toBe('done');
+  });
+});
+
+describe('ready openers and what comes first (1.38.0)', () => {
+  const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const setup = (there: string[] = []) => {
+    const tts = fakeTts();
+    tts.generateAndSave.mockImplementation(async (_text: string, path: string) => {
+      await tick(10);
+      return path;
+    });
+    const files = new Map(there.map((o) => [o, `file:///kept/${o}`]));
+    const openers = {
+      load: jest.fn(async () => new Map(files)),
+      keep: jest.fn(async (_v: string, o: string) => `file:///kept/${o}`),
+    };
+    const played: string[] = [];
+    const play = jest.fn((uri: string, onFinish: (r: 'done' | 'stopped' | 'error') => void) => {
+      played.push(uri);
+      setTimeout(() => onFinish('done'), 5);
+      return { stop: jest.fn() } as PlayHandle;
+    });
+    const s = createNeuralSpeaker({
+      tts, play, openers,
+      isReady: async () => true,
+      paths: () => ({ modelPath: 'm', tokensPath: 't', dataDirPath: 'd' }),
+      getVoiceId: async () => 'ryan',
+      ensureCacheDir: async () => 'file:///cache/',
+    });
+    return { s, tts, played, openers, made: () => tts.generateAndSave.mock.calls.map(([text]) => text) };
+  };
+
+  it('a kept opener plays without being made', async () => {
+    const { s, played, made } = setup(OPENERS);
+    await s.prewarm?.();
+    await tick(5);
+    const onStart = jest.fn();
+    expect(await s.speak('Got it. The rest of it comes after.', { onStart })).toBe('done');
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(played[0]).toBe('file:///kept/Got it.');
+    expect(made()).toEqual(['The rest of it comes after.']);
+  });
+
+  it('the missing ones are made once and kept', async () => {
+    const { s, openers, made } = setup(OPENERS.slice(2));
+    await s.prewarm?.();
+    await tick(80);
+    expect(made()).toEqual(OPENERS.slice(0, 2));
+    expect(openers.keep).toHaveBeenCalledTimes(2);
+    await s.prewarm?.();
+    await tick(40);
+    expect(made()).toHaveLength(2);
+  });
+
+  it('a text prepared too early does not go before the one to be said', async () => {
+    const { s, made } = setup(OPENERS);
+    await s.prewarm?.();
+    s.prepare?.('This long one comes second, after the first.');
+    await tick(20);
+    await s.speak('The first words are short.');
+    await tick(60);
+    expect(made()).toEqual(['The first words are short.', 'This long one comes second, after the first.']);
+  });
+
+  it('only a whole opener counts', () => {
+    expect(openerOf('Got it. Now more')).toBe('Got it.');
+    expect(openerOf('I’m on it.')).toBe("I'm on it.");
+    expect(openerOf('Got it.5')).toBeNull();
+    expect(openerOf('Forgot it. No')).toBeNull();
+    expect(segmentize('Good idea. I start now with the phone.')).toEqual(['Good idea.', 'I start now with the phone.']);
+  });
+
+  it('a short wait after a sentence is allowed', () => {
+    expect(canStart([22, 80], 1, 20, 0)).toBe(false);
+    expect(canStart([22, 80], 1, 20, 0, 800)).toBe(true);
+  });
 });

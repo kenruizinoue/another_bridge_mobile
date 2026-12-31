@@ -1,8 +1,12 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Modal } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import Constants from 'expo-constants';
+import { sendTrace } from './src/api/client';
 import type { SessionCard } from './src/api/types';
+import { transcriptionRouter } from './src/lib/transcription/router';
+import { startTrace, traced } from './src/lib/trace';
 import SessionListScreen from './src/screens/SessionListScreen';
 import ChatScreen from './src/screens/ChatScreen';
 import FilesScreen from './src/screens/FilesScreen';
@@ -20,6 +24,13 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [showProcesses, setShowProcesses] = useState(false);
   const [files, setFiles] = useState<{ path: string | null } | null>(null);
+  useEffect(() => startTrace(Constants.expoConfig?.version ?? '?', sendTrace), []);
+  // The model that writes his words takes a while to load, 25 s after an
+  // install, so it starts now and not when he starts to talk (1.37.0).
+  useEffect(() => {
+    const timer = setTimeout(() => void traced('model.warm', {}, () => transcriptionRouter.warm()), 1000);
+    return () => clearTimeout(timer);
+  }, []);
   // Stable, so the chat's memoized rows (they get it for path links)
   // don't all redraw when App re-renders.
   const openFiles = useCallback((path: string | null = null) => setFiles({ path }), []);

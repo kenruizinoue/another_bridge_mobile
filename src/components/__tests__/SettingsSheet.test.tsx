@@ -241,3 +241,10 @@ it('music in talk mode is off until picked, and says what each mic means', async
   expect(await AsyncStorage.getItem('talk-music')).toBe('phoneMic');
   expect(screen.getByTestId('music-hint')).toHaveTextContent(/keep the iPhone near you/);
 });
+
+it('the wait before sending can be picked, each one on its own (1.37.0)', async () => {
+  await render(<SettingsSheet visible onClose={jest.fn()} />);
+  await fireEvent.press(await screen.findByTestId('pace-finished-800'));
+  await fireEvent.press(screen.getByTestId('pace-open-3500'));
+  expect(JSON.parse((await AsyncStorage.getItem('voice-pace')) ?? '{}')).toEqual({ finished: 800, open: 3500 });
+});

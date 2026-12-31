@@ -70,3 +70,17 @@ it('a restarted bridge is reported', async () => {
   expect(on.lost).toHaveBeenCalled();
   expect(talk.active()).toBe(false);
 });
+
+it('an answer that came while he talked is said before the next one', async () => {
+  // December 30, 2026: it was thrown away, and he heard nothing.
+  const { talk, give } = setup();
+  talk.sent({ number: 1, after: 0 });
+  expect(talk.unheard()).toBe(false);
+  await give(event(1, 1));
+  expect(talk.unheard()).toBe(true);
+  talk.sending();
+  talk.sent({ number: 2, after: 1 });
+  expect(talk.next()).toMatchObject({ text: 'answer 1', last: false });
+  await give(event(2, 2));
+  expect(talk.next()).toMatchObject({ text: 'answer 2', last: true });
+});

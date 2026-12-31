@@ -48,6 +48,8 @@ export function createTabTalk(
 
   return {
     active: () => active,
+    /** The whole answer is here, but he hasn't heard it: he was talking. */
+    unheard: () => active && ready.some((e) => e.upto >= target),
     /** A message is being sent: its number isn't known yet. */
     sending(): void {
       before = active ? target : Infinity;

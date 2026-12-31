@@ -39,7 +39,7 @@ export const openaiTranscriber: Transcriber = {
       if (!res.ok) return null;
       const data = (await res.json()) as { text?: unknown };
       const text = typeof data.text === 'string' ? data.text.trim() : '';
-      return text || null;
+      return text;
     } catch {
       return null;
     }

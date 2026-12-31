@@ -267,6 +267,14 @@ export async function fetchSessions(limit = 100): Promise<SessionCard[]> {
   return data.sessions;
 }
 
+/** What every open Mac tab does (bridge ticket 50). The bridge answers once
+ *  it differs from the `seen` version, or after 25 s. */
+export async function fetchLive(
+  seen: string,
+): Promise<{ version: string; terminals: Record<string, TerminalInfo> }> {
+  return apiGet(`/sessions/live?seen=${encodeURIComponent(seen)}`);
+}
+
 // One newest-first page of a conversation. Omit `before` for the latest
 // page, then pass the returned `next_before` to walk toward the top.
 // `after` (catch-up, bridge ticket 35) asks only for turns newer than that

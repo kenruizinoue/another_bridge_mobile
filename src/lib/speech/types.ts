@@ -9,6 +9,8 @@ export type SpeakOptions = {
   language?: string;
   /** 1.0 is the platform's normal speaking rate. */
   rate?: number;
+  /** The first sound plays now. */
+  onStart?: () => void;
   /** The voice is at this position of the text (for the subtitles). */
   onWord?: (charIndex: number) => void;
 };
@@ -18,6 +20,9 @@ export interface Speaker {
   speak(text: string, options?: SpeakOptions): Promise<SpeakResult>;
   /** Interrupt current playback; the pending speak() resolves 'stopped'. */
   stop(): void;
+  /** Optional: this text comes next, so its sound can be made while the
+   *  one before it plays. */
+  prepare?(text: string): void;
   /** Optional: load models/engines ahead of the first speak (cheap no-op
    *  for engines without startup cost). */
   prewarm?(): Promise<void>;

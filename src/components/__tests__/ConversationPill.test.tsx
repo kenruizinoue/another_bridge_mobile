@@ -26,9 +26,7 @@ it('says whose turn it is, with the step track and the mic level', async () => {
   await render(pill({ state: 'listening', level: 0.5 }));
   expect(screen.getByTestId('talk-title')).toHaveTextContent('Your turn, talk now');
   expect(screen.getByTestId('talk-level')).toBeTruthy();
-  expect(screen.getByText('You')).toBeTruthy();
-  expect(screen.getByText('Claude')).toBeTruthy();
-  expect(screen.getByText('Reply')).toBeTruthy();
+  expect(screen.getByLabelText('Step 1 of 3: You')).toBeTruthy();
 });
 
 it('while Claude works it shows what it is doing', async () => {
@@ -101,7 +99,7 @@ it('while Claude works a mic adds a message, and never mind goes back', async ()
   expect(onAddMore).toHaveBeenCalled();
   await fireEvent.press(screen.getByTestId('conversation-stop'));
   expect(onStopWork).toHaveBeenCalled();
-  expect(screen.getByTestId('talk-hint')).toHaveTextContent('Mic on: talk to interrupt');
+  expect(screen.getByTestId('talk-hint')).toHaveTextContent('Mic on: talk to add, or say stop');
   await rerender(pill({ state: 'listening', adding: 'extra', onAddMore, onDropAdding }));
   expect(screen.getByTestId('talk-title')).toHaveTextContent(/Claude keeps working/);
   await fireEvent.press(screen.getByTestId('conversation-drop'));
@@ -114,8 +112,8 @@ it('while speaking a button cuts in, and a voice that cut in can be dropped', as
   const { rerender } = await render(pill({ state: 'speaking', onInterrupt }));
   await fireEvent.press(screen.getByTestId('conversation-cut'));
   expect(onInterrupt).toHaveBeenCalledTimes(1);
-  await rerender(pill({ state: 'listening', adding: 'instead', heard: 'some tv show', onDropAdding }));
-  expect(screen.getByTestId('talk-title')).toHaveTextContent(/stops when you finish/);
+  await rerender(pill({ state: 'listening', adding: 'extra', heard: 'some tv show', onDropAdding }));
+  expect(screen.getByTestId('talk-title')).toHaveTextContent(/Claude keeps working/);
   await fireEvent.press(screen.getByTestId('conversation-drop'));
   expect(onDropAdding).toHaveBeenCalled();
 });

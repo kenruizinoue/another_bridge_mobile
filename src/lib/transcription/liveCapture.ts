@@ -3,8 +3,11 @@
 // turn it couldn't write down goes to the normal transcription.
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { ensureApplePermission } from './appleTranscriber';
+import { trace } from '../trace';
 import { createLiveText } from './liveText';
 import { checkWriting } from '../voice/engineStatus';
+import { micNative } from '../../../modules/mic';
+import { micHeld, micReady } from '../voice/behindApps';
 import { getMusicMode, talkSession } from '../voice/music';
 
 /** The mic has to be open within this long. */
@@ -16,6 +19,8 @@ const CLOSE_WAIT_MS = 600;
 export type LiveCapture = {
   /** Mic level in dBFS, undefined until the first reading. */
   level: () => number | undefined;
+  /** The recording while it goes on, null before it starts or without one. */
+  recording?: () => string | null;
   /** End the turn: the words, and the recording for when there are none. */
   stop: () => Promise<{ text: string; uri: string | null }>;
   abort: () => Promise<void>;
@@ -48,8 +53,17 @@ export const liveIsFinal = async () => (await checkWriting()).name === 'Apple';
 /** The library sends -2..10 for -60..0 dBFS. */
 export const dbFromVolume = (value: number) => (value + 2) * 5 - 60;
 
+let turns = 0;
+
 export const startLive: StartLive = async (language, on, { overVoice = false } = {}) => {
   const music = await getMusicMode();
+  const began = Date.now();
+  // Talk mode's one mic, open for the whole talk (1.40.0). Without it, a
+  // mic of its own for every turn.
+  await micReady();
+  const one = micHeld() ? micNative : null;
+  const mic = (one ?? ExpoSpeechRecognitionModule) as typeof ExpoSpeechRecognitionModule;
+  turns += 1;
   return new Promise((resolve, reject) => {
     const live = createLiveText();
     let level: number | undefined;
@@ -64,6 +78,7 @@ export const startLive: StartLive = async (language, on, { overVoice = false } =
       const was = phase;
       if (was === 'closed') return;
       phase = 'closed';
+      trace('mic.closed', { overVoice, was, problem });
       clearTimeout(opening);
       subs.forEach((s) => s.remove());
       closed();
@@ -73,19 +88,20 @@ export const startLive: StartLive = async (language, on, { overVoice = false } =
     const close = async (how: 'stop' | 'abort', waitMs: number) => {
       if (phase === 'open') {
         phase = 'closing';
-        if (how === 'stop') ExpoSpeechRecognitionModule.stop();
-        else ExpoSpeechRecognitionModule.abort();
+        if (how === 'stop') mic.stop();
+        else mic.abort();
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([ended, new Promise<void>((r) => (timer = setTimeout(r, waitMs)))]);
       clearTimeout(timer);
       if (phase !== 'closed') {
-        if (how === 'stop') ExpoSpeechRecognitionModule.abort();
+        if (how === 'stop') mic.abort();
         finish();
       }
     };
     const capture: LiveCapture = {
       level: () => level,
+      recording: () => uri,
       stop: async () => {
         await close('stop', FINAL_WAIT_MS);
         return { text: live.text(), uri };
@@ -95,42 +111,44 @@ export const startLive: StartLive = async (language, on, { overVoice = false } =
 
     const opening = setTimeout(() => {
       problem = 'the microphone took too long to open';
-      ExpoSpeechRecognitionModule.abort();
+      mic.abort();
       finish();
     }, START_WAIT_MS);
 
     subs.push(
-      ExpoSpeechRecognitionModule.addListener('start', () => {
+      mic.addListener('start', () => {
         if (phase !== 'opening') return;
         phase = 'open';
+        trace('mic.open', { overVoice, music, one: !!one, ms: Date.now() - began });
         clearTimeout(opening);
         resolve(capture);
       }),
-      ExpoSpeechRecognitionModule.addListener('audiostart', (e) => {
+      mic.addListener('audiostart', (e) => {
         uri = e?.uri ?? null;
       }),
-      ExpoSpeechRecognitionModule.addListener('volumechange', (e) => {
+      mic.addListener('volumechange', (e) => {
         level = dbFromVolume(e.value);
       }),
-      ExpoSpeechRecognitionModule.addListener('result', (e) => {
+      mic.addListener('result', (e) => {
         if (phase === 'opening') return; // a late one from the turn before
         const said = live.push(e?.results?.[0]?.transcript ?? '', !!e?.isFinal);
         if (phase === 'open') on.onText(said);
       }),
-      ExpoSpeechRecognitionModule.addListener('error', (e) => {
+      mic.addListener('error', (e) => {
         // The mic before this one, closing late. Taken for this one's own
         // error it shut Apple out for the whole talk (1.28.3).
         if (phase === 'opening' && e?.error === 'aborted') return;
         problem = e?.error ?? 'error';
         if (phase === 'opening') finish();
       }),
-      ExpoSpeechRecognitionModule.addListener('end', () => {
+      mic.addListener('end', () => {
         if (phase !== 'opening') finish(); // else the turn before, closing late
       }),
     );
 
     try {
-      ExpoSpeechRecognitionModule.start({
+      if (one) one.start(language, !overVoice);
+      else ExpoSpeechRecognitionModule.start({
         lang: language,
         interimResults: true,
         continuous: true,
@@ -142,10 +160,11 @@ export const startLive: StartLive = async (language, on, { overVoice = false } =
         volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
         // Headphones need no echo cancelling, and it would push the music down.
         ...(overVoice && music === 'off' && { iosVoiceProcessingEnabled: true }),
-        // One name, so recordings never pile up.
+        // Two names, so recordings never pile up. With one, Parakeet could
+        // take a new turn for the one before and keep its words (1.39.1).
         recordingOptions: overVoice ? undefined : {
           persist: true,
-          outputFileName: 'talk-live.wav',
+          outputFileName: `talk-live-${turns % 2}.wav`,
           outputSampleRate: 16000,
           outputEncoding: 'pcmFormatInt16',
         },

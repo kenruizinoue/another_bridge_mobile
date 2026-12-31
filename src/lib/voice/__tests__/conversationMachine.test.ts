@@ -187,14 +187,22 @@ describe('interrupting Claude while it works (1.24.0)', () => {
     return m;
   };
 
-  it('by voice: Claude stops only when the message goes out', () => {
+  it('by voice: what he says is added, and Claude keeps working', () => {
     const m = working();
     expect(m.onBargeInSpeech()).toEqual([{ kind: 'stopSpeech', keep: true }]);
-    expect(m.adding()).toBe('instead');
+    expect(m.adding()).toBe('extra');
     m.onEndOfSpeech();
     m.onTranscript('do this other thing');
-    expect(m.onConfirmElapsed()).toEqual([{ kind: 'send', text: 'do this other thing', how: 'instead' }]);
+    expect(m.onConfirmElapsed()).toEqual([{ kind: 'send', text: 'do this other thing', how: 'extra' }]);
     expect(m.state()).toBe('waitingReply');
+  });
+
+  it('a message that starts with stop stops Claude first', () => {
+    const m = working();
+    m.onBargeInSpeech();
+    m.onEndOfSpeech();
+    m.onTranscript('Stop, do the other one.');
+    expect(m.onConfirmElapsed()).toEqual([{ kind: 'send', text: 'Stop, do the other one.', how: 'instead' }]);
   });
 
   it('a voice that was not his is dropped and Claude goes on', () => {

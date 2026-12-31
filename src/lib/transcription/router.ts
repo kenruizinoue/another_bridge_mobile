@@ -1,3 +1,5 @@
+import { trace } from '../trace';
+import { withoutSounds } from './noise';
 import { appleTranscriber } from './appleTranscriber';
 import { reportWriting } from '../voice/engineStatus';
 import { parakeetNative } from '../../../modules/parakeet';
@@ -37,6 +39,24 @@ export type TranscriptionRouterDeps = {
  */
 export function createTranscriptionRouter(deps: TranscriptionRouterDeps) {
   return {
+    /** Talk mode starts: load the chosen engine while Ken still talks. */
+    async warm(): Promise<void> {
+      try {
+        await deps.adapters[await deps.getPreference()]?.warm?.();
+      } catch {
+        // it loads with the first transcription instead
+      }
+    },
+
+    /** Ken pauses, maybe he is done: the words so far, by the chosen engine
+     *  only. Null when it can't do that. */
+    async draft(fileUri: string): Promise<string | null> {
+      const preferred = await deps.getPreference();
+      const text = withoutSounds((await deps.adapters[preferred]?.draft?.(fileUri)) ?? '') || null;
+      if (text) deps.onUsed?.(preferred, preferred);
+      return text;
+    },
+
     async transcribe(fileUri: string, options?: TranscribeOptions): Promise<TranscriptionResult> {
       const preferred = await deps.getPreference();
       for (const engine of engineOrder(preferred)) {
@@ -44,11 +64,16 @@ export function createTranscriptionRouter(deps: TranscriptionRouterDeps) {
         if (!adapter || !(await adapter.isAvailable())) {
           continue;
         }
-        const text = await adapter.transcribe(fileUri, options);
-        if (text) {
-          deps.onUsed?.(engine, preferred);
-          return { text, engine };
-        }
+        const began = Date.now();
+        const written = await adapter.transcribe(fileUri, options);
+        trace('write', { engine, chosen: preferred, ms: Date.now() - began, text: written });
+        if (written === null) continue; // it failed
+        const text = withoutSounds(written);
+        // Nobody spoke. The next engine would write noise down as words, and
+        // talk mode would send them (1.34.2).
+        if (!text) return { text: null, engine: null };
+        deps.onUsed?.(engine, preferred);
+        return { text, engine };
       }
       return { text: null, engine: null };
     },

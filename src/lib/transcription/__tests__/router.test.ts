@@ -88,3 +88,13 @@ it('Parakeet is tried first when the chosen engine fails', async () => {
   expect(await router.transcribe('file://a.wav')).toEqual({ text: 'from parakeet', engine: 'parakeet' });
   expect(whisper.transcribe).not.toHaveBeenCalled();
 });
+
+it('when nobody spoke, no other engine makes something up', async () => {
+  // December 30, 2026: Ken typed, Parakeet wrote nothing, and Whisper's
+  // "[typing sounds]" was sent as his message.
+  const whisper = fake('whisper', true, '[typing sounds]');
+  const parakeet = fake('parakeet', true, '');
+  expect(await makeRouter({ parakeet, whisper }, 'parakeet').transcribe('file://a.wav')).toEqual({ text: null, engine: null });
+  expect(whisper.transcribe).not.toHaveBeenCalled();
+  expect(await makeRouter({ whisper }, 'whisper').transcribe('file://a.wav')).toEqual({ text: null, engine: null });
+});

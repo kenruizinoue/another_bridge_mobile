@@ -50,8 +50,9 @@ export type StreamReader = {
   /** Feed the full stream text so far; new spoken sentences queue up.
    *  `final` flushes a last sentence that has no full stop. */
   update(fullText: string, final?: boolean): void;
-  /** Queue a short status line ("It's queued"). Doesn't count as the reply. */
-  announce(text: string): void;
+  /** Queue a short status line ("It's queued"). Doesn't count as the reply.
+   *  `wanted` is asked when its turn comes: old news is left out. */
+  announce(text: string, wanted?: () => boolean): void;
   /** Resolves when everything queued so far has been spoken. */
   drain(): Promise<void>;
   /** Stop speaking and ignore any further updates until reset(). */
@@ -72,6 +73,7 @@ export type StreamReader = {
 export function createStreamReader(
   speak: (sentence: string) => Promise<SpeakResult>,
   onCaption: (sentence: string | null) => void = () => {},
+  prepare: (sentence: string) => void = () => {},
 ): StreamReader {
   let queued = 0;
   let chain: Promise<void> = Promise.resolve();
@@ -79,11 +81,17 @@ export function createStreamReader(
   let spokeFlag = false;
   let speaking = 0;
   let round = 0;
+  let lined = 0; // queued or being said
 
-  const enqueue = (sentence: string, isReply: boolean) => {
+  const enqueue = (sentence: string, isReply: boolean, wanted: () => boolean = () => true) => {
     const mine = round;
+    if (lined > 0) prepare(sentence); // made while the one before plays
+    lined += 1;
     chain = chain.then(async () => {
-      if (cancelled || mine !== round) return;
+      if (cancelled || mine !== round || !wanted()) {
+        lined -= 1;
+        return;
+      }
       speaking += 1;
       onCaption(sentence);
       try {
@@ -91,6 +99,7 @@ export function createStreamReader(
         if (result === 'done' && isReply) spokeFlag = true;
       } finally {
         speaking -= 1;
+        lined -= 1;
         onCaption(null);
       }
     });
@@ -104,9 +113,9 @@ export function createStreamReader(
       queued = Math.max(queued, sentences.length);
     },
 
-    announce(text: string): void {
+    announce(text: string, wanted?: () => boolean): void {
       if (cancelled || !text.trim()) return;
-      enqueue(text.trim(), false);
+      enqueue(text.trim(), false, wanted);
     },
 
     drain(): Promise<void> {

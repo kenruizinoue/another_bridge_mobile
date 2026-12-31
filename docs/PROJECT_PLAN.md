@@ -162,6 +162,33 @@ the bundle. After this pass:
 | 62 | Show and say that the Mac tab is compacting the conversation (1.31.0) | Built (2026-12-29), to be tried on the phone |
 | 63 | A line in the chat where the conversation was compacted (1.31.1) | Built (2026-12-29), to be tried on the phone |
 | 64 | The neon of Anothertask on the whole app, and a new "On the Mac" screen (1.32.0) | Built (2026-12-29), to be tried on the phone |
+| 65 | The home list shows at once when a Mac tab starts or stops working (1.33.0) | Built (2026-12-29), to be tried on the phone |
+| 66 | Talk mode answers sooner, and never hears itself (1.34.0) | Built (2026-12-30), to be tried on the phone |
+| 67 | Parakeet writes during the pause, so nothing waits after it (1.34.1) | Built (2026-12-30), to be tried on the phone |
+| 68 | Talk mode sends nothing when nothing was said (1.34.2) | Built (2026-12-30), to be tried on the phone |
+| 69 | The app sends its events for one timeline on the Mac (1.35.0) | Built (2026-12-30), to be tried on the phone |
+| 70 | Words never wait for a loading engine; the voice uses two cores (1.35.1) | Built (2026-12-30), to be tried on the phone |
+| 71 | Talk mode: unheard answers are kept, long waits are spoken, words use the whole bar (1.36.0) | Built (2026-12-30), to be tried on the phone |
+| 72 | A finished sentence is sent after 1.5 s of silence (1.36.0) | Built (2026-12-30), to be tried on the phone |
+| 73 | Ryan starts sooner, no early texts while Parakeet loads (1.36.1) | Built (2026-12-30), to be tried on the phone |
+| 74 | A question is said once, never when it is gone; taps are in the timeline (1.36.1) | Built (2026-12-30), to be tried on the phone |
+| 75 | Shorter silences before sending: 1.2 s, and 1.8 s over Claude (1.36.1) | Built (2026-12-30), to be tried on the phone |
+| 76 | Settings for the wait before sending (1.37.0) | Built (2026-12-30), to be tried on the phone |
+| 77 | Talking while Claude works adds, only "stop" stops (1.37.0) | Built (2026-12-30), to be tried on the phone |
+| 78 | The voice is prepared ahead; Parakeet loads with the app (1.37.0) | Built (2026-12-30), to be tried on the phone |
+| 79 | A long explanation is not sent at the first full stop; why a turn ended is traced (1.37.1) | Built (2026-12-30), to be tried on the phone |
+| 80 | Ready sounds for short first sentences, and the voice makes first what is said first (1.38.0) | Built (2026-12-30), to be tried on the phone |
+| 81 | Parakeet writes a long turn in parts (1.38.0) | Built (2026-12-30), to be tried on the phone |
+| 82 | Only sound that was played counts as an echo (1.38.0) | Built (2026-12-30), to be tried on the phone |
+| 83 | Talk mode goes on behind Waze, Maps or a locked screen (1.39.0) | Built (2026-12-31), to be tried on the phone |
+| 84 | Half written and misheard short echoes are not Ken (1.39.0) | Built (2026-12-31), to be tried on the phone |
+| 85 | One mic serves every turn behind another app (1.39.1) | Built (2026-12-31), to be tried on the phone |
+| 86 | A new turn never keeps words of the one before (1.39.1) | Built (2026-12-31), to be tried on the phone |
+| 87 | Cutting in works again after an app switch (1.39.1) | Built (2026-12-31), to be tried on the phone |
+| 88 | One mic for the whole talk, with echo cancelling on a speaker (1.40.0) | Built (2026-12-31), to be tried on the phone |
+| 89 | A first wrong guess at the phone's voice is not Ken (1.40.0) | Built (2026-12-31), to be tried on the phone |
+| 90 | Commands left running in a Mac tab show on the card and in the chat (1.40.1) | Built (2026-12-31), to be tried on the phone |
+| 91 | Cutting in as the voice ends keeps his words, and needs two words on a clean mic (1.40.2) | Built (2026-12-31), to be tried on the phone |
 
 ## Phase 1: no secrets, safe by default
 

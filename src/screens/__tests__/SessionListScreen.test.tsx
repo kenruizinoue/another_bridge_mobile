@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { ActionSheetIOS, Alert, AppState } from 'react-native';
 import SessionListScreen from '../SessionListScreen';
-import { deleteSession, fetchSessions, openOnMac } from '../../api/sessions';
+import { deleteSession, fetchLive, fetchSessions, openOnMac } from '../../api/sessions';
 import type { SessionCard } from '../../api/types';
 import {
   clearMemoryCache,
@@ -11,7 +11,9 @@ import {
   saveCachedSessions,
 } from '../../lib/localCache';
 
-jest.mock('../../api/sessions', () => ({ fetchSessions: jest.fn(), openOnMac: jest.fn(), deleteSession: jest.fn() }));
+jest.mock('../../api/sessions', () => ({
+  fetchLive: jest.fn(),
+  fetchSessions: jest.fn(), openOnMac: jest.fn(), deleteSession: jest.fn() }));
 jest.mock('react-native-safe-area-context', () =>
   require('react-native-safe-area-context/jest/mock').default,
 );
@@ -29,7 +31,13 @@ const card = (id: string, title: string): SessionCard => ({
   size_bytes: 1024,
 });
 
-beforeEach(() => jest.clearAllMocks());
+const fetchLiveMock = fetchLive as jest.MockedFunction<typeof fetchLive>;
+const never = () => new Promise<never>(() => {});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  fetchLiveMock.mockReset().mockImplementation(never);
+});
 
 it('renders the fetched session cards', async () => {
   fetchSessionsMock.mockResolvedValue([card('a', 'Fix the composer'), card('b', 'Add tests')]);
@@ -282,4 +290,72 @@ it('deleting a session drops its kept chat and its card from the kept list', asy
   sheet.mockRestore();
   alert.mockRestore();
   prompt.mockRestore();
+});
+
+// Following the Mac tabs (1.33.0): one request stays open on the bridge.
+describe('live tabs', () => {
+  const tab = (active: boolean) => ({ open: true, busy: active, active, agents: 0 });
+  const answers: ((v: Awaited<ReturnType<typeof fetchLive>>) => void)[] = [];
+  const answer = async (version: string, active: boolean) =>
+    act(async () => answers.shift()!({ version, terminals: { a: tab(active) } }));
+  const light = () => screen.queryByTestId('session-terminal-a');
+
+  beforeEach(() => {
+    answers.length = 0;
+    fetchLiveMock.mockImplementation(() => new Promise((done) => answers.push(done)));
+  });
+
+  it('shows a tab start and stop without being touched, asking once per change', async () => {
+    fetchSessionsMock.mockResolvedValue([{ ...card('a', 'Chat'), terminal: tab(true) }]);
+    await render(<SessionListScreen onOpen={jest.fn()} />);
+    await screen.findByText('Chat');
+    await answer('v1', true);
+    expect(light()).toBeOnTheScreen();
+    expect(fetchSessionsMock).toHaveBeenCalledTimes(1);
+    expect(fetchLiveMock.mock.calls).toEqual([[''], ['v1']]);
+
+    // The list read after the change is older than the answer: the answer wins.
+    await answer('v2', false);
+    expect(light()).toBeNull();
+    expect(fetchSessionsMock).toHaveBeenCalledTimes(2);
+
+    await answer('v3', true);
+    expect(light()).toBeOnTheScreen();
+  });
+
+  it('stops in the background and reads everything again on return', async () => {
+    const addListener = AppState.addEventListener as unknown as jest.Mock;
+    fetchSessionsMock.mockResolvedValue([{ ...card('a', 'Chat'), terminal: tab(true) }]);
+    await render(<SessionListScreen onOpen={jest.fn()} />);
+    await screen.findByText('Chat');
+    await answer('v1', true);
+    const onChange = addListener.mock.calls.filter((c) => c[0] === 'change').pop()![1];
+    await act(async () => onChange('background'));
+    await answer('v2', false); // too late, dropped
+    expect(light()).toBeOnTheScreen();
+    expect(fetchLiveMock).toHaveBeenCalledTimes(2);
+
+    fetchSessionsMock.mockResolvedValue([{ ...card('a', 'Chat'), terminal: tab(false) }]);
+    await act(async () => onChange('active'));
+    expect(light()).toBeNull();
+    expect(fetchLiveMock).toHaveBeenLastCalledWith('');
+  });
+
+  it('reads the list again, slowly, when the bridge has no live answer', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchLiveMock.mockRejectedValue(new Error('session not found: live'));
+      fetchSessionsMock.mockResolvedValue([card('a', 'Chat')]);
+      const view = await render(<SessionListScreen onOpen={jest.fn()} />);
+      await act(async () => jest.advanceTimersByTimeAsync(4000));
+      expect(fetchSessionsMock).toHaveBeenCalledTimes(1);
+      await act(async () => jest.advanceTimersByTimeAsync(2000));
+      expect(fetchSessionsMock).toHaveBeenCalledTimes(2);
+      await view.unmount();
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(fetchSessionsMock).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

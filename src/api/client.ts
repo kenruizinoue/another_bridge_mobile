@@ -3,6 +3,8 @@
 // status failures to friendly Error messages. Endpoint modules build on
 // apiGet / apiPost rather than calling fetch directly.
 
+import { trace, type TraceBatch } from '../lib/trace';
+
 export const BRIDGE_URL = process.env.EXPO_PUBLIC_BRIDGE_URL ?? 'http://localhost:8000';
 
 // Shown when no request gets through (1.14.0). The bridge answers only on
@@ -42,6 +44,11 @@ async function toError(res: Response): Promise<Error> {
 
 async function send<T>(path: string, init?: RequestInit): Promise<T> {
   ensureConfigured();
+  const began = Date.now();
+  // Its own requests are left out, or each batch would make the next one.
+  const note = (data: Record<string, unknown>) => {
+    if (path !== '/trace') trace('http', { method: init?.method ?? 'GET', path, ms: Date.now() - began, ...data });
+  };
   let res: Response;
   try {
     res = await fetch(`${BRIDGE_URL}${path}`, {
@@ -55,9 +62,11 @@ async function send<T>(path: string, init?: RequestInit): Promise<T> {
         ...(init?.headers ?? {}),
       },
     });
-  } catch {
+  } catch (error) {
+    note({ status: 0, error });
     throw new Error(`Can't reach the bridge at ${BRIDGE_URL}. ${UNREACHABLE_HINT}`);
   }
+  note({ status: res.status });
   if (!res.ok) throw await toError(res);
   return (await res.json()) as T;
 }
@@ -110,6 +119,8 @@ export function streamSSE(
   }
 
   const xhr = new XMLHttpRequest();
+  const began = Date.now();
+  trace('stream.open', { path });
   xhr.open(body === undefined ? 'GET' : 'POST', `${BRIDGE_URL}${path}`);
   xhr.setRequestHeader('X-Coder-Key', CODER_KEY);
   if (body !== undefined) xhr.setRequestHeader('Content-Type', 'application/json');
@@ -129,6 +140,7 @@ export function streamSSE(
     clearIdle();
     if (!ended) {
       ended = true;
+      trace('stream.end', { path, ms: Date.now() - began, status: xhr.status, error: err });
       onEnd(err, status);
     }
   };
@@ -200,3 +212,6 @@ export function streamSSE(
     }
   };
 }
+
+/** The app's events for the timeline on the Mac (lib/trace). */
+export const sendTrace = (batch: TraceBatch) => apiPost('/trace', batch);

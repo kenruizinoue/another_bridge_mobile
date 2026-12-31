@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet } from 'react-native';
 import { NeonRing, NeonSpinner, useTouchGlow } from './Neon';
+import { trace } from '../lib/trace';
 import { colors, neon } from '../theme';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -35,7 +36,10 @@ export default function GlassIconButton({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress}
+      onPress={() => {
+        trace('tap', { what: testID ?? name });
+        onPress?.();
+      }}
       disabled={disabled || busy}
       hitSlop={8}
       style={({ pressed }) => [

@@ -1,8 +1,8 @@
 // Subtitles that follow the voice (1.27.0): which words show, and which one
 // is being said. Pure.
 
-/** About three lines of the bar. */
-export const PAGE_CHARS = 90;
+/** About five lines of the bar, over its whole width. */
+export const PAGE_CHARS = 165;
 
 export type CaptionPage = { said: string; now: string; rest: string };
 

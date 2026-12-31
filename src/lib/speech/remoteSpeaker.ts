@@ -25,6 +25,7 @@ export function createRemoteSpeaker(synthesize: Synthesize, play: PlayFile): Spe
       if (uri === null) return 'error';
       if (stopped) return 'stopped'; // stop() landed during synthesis
       return new Promise<SpeakResult>((resolve) => {
+        options?.onStart?.();
         current = play(
           uri,
           (result) => {

@@ -1,6 +1,6 @@
 {
   "name": "another_bridge_mobile",
-  "version": "1.32.0",
+  "version": "1.40.2",
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
